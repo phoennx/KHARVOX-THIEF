@@ -1,24 +1,42 @@
-# Public project files are explicitly selected.
-*
-!/.gitignore
-!/README.md
-!/CMakeLists.txt
+# Build output (CMake, Visual Studio, standalone binaries)
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
 
-!/src/
-!/src/*.cpp
-!/src/*.hpp
-!/src/*.def
-!/src/launcher/
-!/src/launcher/*.cs
+# Local dependencies (see "Building from source" in README.md)
+/third_party/
 
-!/tools/
-!/tools/*.cpp
-!/tools/*.hpp
+# C# launcher build output
+[Bb]in/
+[Oo]bj/
 
-!/assets/
-!/assets/branding/
-!/assets/branding/kharvox-thief-banner.png
-!/assets/branding/ko-fi-support.png
-!/assets/controller-panels/
-!/assets/controller-panels/left-controller.png
-!/assets/controller-panels/right-controller.png
+# Compiled artifacts
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.obj
+*.idb
+*.ipch
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs
+*.log
