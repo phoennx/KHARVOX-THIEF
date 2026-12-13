@@ -125,6 +125,34 @@ cmake --build build --config Release --target thief-<name>-check
 - A new testable policy should get a small `tools/<name>-check.cpp` and an `EXCLUDE_FROM_ALL` target in `CMakeLists.txt`.
 - Headset behavior (alignment, comfort, hooks in game) cannot be verified offline: ask the owner to test `all-features` in VR.
 
+## Testing In Game (automated launch)
+
+Local, untracked scripts in `perf/` (ignored by `.gitignore`, never commit them to a `features/*` branch) start the game and load the owner's last save without touching the headset or controllers:
+
+```powershell
+# Launch Uncharted 4 and load the last save (menus are navigated with Enter x5)
+& .\perf\Start-Game.ps1
+# Same, with test settings layered on top of the owner's settings
+& .\perf\Start-Game.ps1 -Override @{render_scale=0.8; enable_logging=$true}
+# Launch only, no menu navigation; then run the menu step separately
+& .\perf\Start-Game.ps1 -NoMenu ; & .\perf\Load-Save.ps1
+```
+
+- `Start-Game.ps1` copies `%LOCALAPPDATA%\KHARVOX THIEF\settings-community-1.5.json` to `perf\settings-auto.json` (forces `disable_cracktro` and `skip_logos`, applies `-Override`), then runs the installed `ThiefLauncher.exe --run --title u4 --settings ...` hidden. The owner's own settings file is never modified.
+- `Load-Save.ps1` waits ~20 s for the main menu, presses **Enter 5 times** (2 s apart: title screen → Continue → confirm), waits for loading and saves `perf\last-loaded.png`.
+- `GameInput.ps1` holds the helpers: `Focus-Game`, `Send-GameKey <Enter|Esc|Up|Down|W|A|S|D|...>` (scan codes via `SendInput`, the game window must be focused) and `Save-GameShot <png>`.
+- **The desktop mirror shows only the left-eye 3D render.** Menus and HUD are composited in the headset only, so menu navigation is blind; check the result with a screenshot once in gameplay (first-person hands visible = save loaded).
+- The mirror shows a **performance overlay** in the top-left corner (FPS, frame times, CPU, GPU %), readable from screenshots. Use it to compare FPS.
+- To stop the game: `Stop-Process -Name u4`. The headless launcher then restores `dxgi.dll`; `Start-Game.ps1` waits for any `ThiefLauncher` process to exit before relaunching (the launcher holds a session mutex).
+- Virtual Desktop (OpenXR runtime) must be running with the headset connected, otherwise the launcher aborts.
+
+### FPS testing method
+
+1. Baseline: launch with the owner's settings, load the save, wait ~15 s for the scene to settle, take 2–3 screenshots a few seconds apart and read FPS / CPU / GPU from the overlay.
+2. Change **one** thing (a setting via `-Override`, or a rebuilt `dxgi.dll` from a `features/*` branch), relaunch, same save, same measurement.
+3. Report a before/after table. Reference point (2026-12-13, Uncharted 4 Panama prison save, default settings): ~45 FPS, GPU ~66 %, so likely CPU/sync-bound rather than GPU-bound.
+4. A static screenshot does not show comfort or stutter: ask the owner to confirm promising changes in the headset.
+
 ## Code Style
 
 - **Keep code simple and optimized.** Prefer the smallest, clearest change that works. No speculative abstractions, no dead code, no unnecessary allocations or work in per-frame paths (render, hooks, input polling).
