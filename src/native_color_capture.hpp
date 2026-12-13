@@ -5,7 +5,8 @@
 // Copy on the native recording list; fence only after that exact list is submitted.
 void installNativeColorCapture();
 void nativeColorListsSubmitted(ID3D12CommandQueue* queue,UINT count,ID3D12CommandList* const* lists);
-void pollNativeColorCapture();
+// blocking=false: publication only, skipped while the capture state is busy (XR thread).
+void pollNativeColorCapture(bool blocking=true);
 void beginNativeEyeSample(uintptr_t params,uint64_t frame,uintptr_t camera,unsigned eye,uint64_t rig,bool previousViewValid=false);
 bool endNativeEyeSample();
 bool nativeEyeSampleActive(uintptr_t params);
@@ -20,7 +21,7 @@ void captureNativePostColor(uintptr_t params, uintptr_t deviceContext);
 
 void observeNativeColorDispatch(ID3D12GraphicsCommandList* list, UINT x, UINT y, UINT z);
 
-bool completeNativeEyeGpu(bool deferGpuWait=false,bool* missingColor=nullptr,bool* delayedSubmission=nullptr,ID3D12CommandQueue** retiredQueue=nullptr);
+bool completeNativeEyeGpu(bool deferGpuWait=false,bool* missingColor=nullptr,bool* delayedSubmission=nullptr,ID3D12CommandQueue** retiredQueue=nullptr,bool retireOnPublish=false);
 bool nativeStereoRecoveryReady();
 bool finishDeferredNativeEyeGpu();
 void orderDeferredNativeEyeSubmission(ID3D12CommandQueue* queue);

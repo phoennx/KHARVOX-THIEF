@@ -827,7 +827,9 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
   uint64_t remaining{};
   if(thief::readField(counter+0x30,remaining)&&remaining==0&&replacePointer(rayManager+0x4d6b8,counter,0))reinterpret_cast<void(*)(void*)>(base+thief::gameRva(0x14dfe20,0x15b4200))(reinterpret_cast<void*>(counter));
  }
- bool secondSubmissionDelayed{};bool gpuDone=completeNativeEyeGpu(false,nullptr,&secondSubmissionDelayed);
+ // With eye overlap, the last eye retires on publication instead of stalling
+ // this render thread; tower replay still needs its GPU completion here.
+ bool secondSubmissionDelayed{};bool gpuDone=completeNativeEyeGpu(false,nullptr,&secondSubmissionDelayed,nullptr,deferFirst&&!retireTowerGeometry);
  if(retireTowerGeometry)thief::TowerGeometryEye::retire(gpuDone);
  trace.event.reason=9;
  bool captured=endNativeEyeSample(),restored=secondBinding.restore(true);

@@ -80,6 +80,7 @@ struct State {std::mutex mutex;std::array<Capture,2> samples,graded;std::array<C
  bool nativeHandFocus{};
  thief::NpcLasers npcLasers;
  ComPtr<ID3D12Fence> deferredFence;ComPtr<ID3D12CommandQueue> deferredQueue;uint64_t deferredFrame{},deferredValue{};unsigned deferredEye{};
+ uint64_t timingFrame{};unsigned timingEye{}; // Last eye retired asynchronously; GPU timing collected on reuse.
  std::array<thief::CaptureFenceLane,2> earlyFences,gradedFences;
  std::array<thief::CaptureFenceLane,6> diagnosticFences;
  thief::GradedCapturePolicy capturePolicy;
@@ -874,6 +875,8 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
  // Recheck at the point of reuse and pace already submitted work, without
  // releasing or overwriting any resources whose fence has not completed.
  pollNativeColorCapture();
+ struct PendingFence {ComPtr<ID3D12Fence> fence;uint64_t value{};} pending[2];unsigned waits{};
+ uint64_t timingFrame{};unsigned timingEye{};
  {
   auto& s=state();std::lock_guard lock(s.mutex);
   if(!installed||s.active)return false;
@@ -896,13 +899,17 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
    if(!c.submitted)return false; // Never wait for CPU submission under this lock.
    auto value=c.fence->GetCompletedValue();
    if(value==UINT64_MAX)return false;
-   if(!thief::captureFenceReached(value,c.fenceValues.complete)){
-    DWORD waited{};
-    if(!waitNativeCompletion(c.fence.Get(),c.fenceValues.complete,50,waited)){logf("stereo pacing: prior eye GPU wait failed target=%llu wait=%lu; resources retained",c.fenceValues.complete,waited);return false;}
-    static uint64_t waits{};if(++waits==1||waits%600==0)logf("stereo pacing: prior eye fence waits=%llu; avoiding mono interleave",waits);
-   }
+   if(!thief::captureFenceReached(value,c.fenceValues.complete)){pending[waits]={c.fence,c.fenceValues.complete};++waits;}
   }
+  timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;
  }
+ // Wait outside the lock: Present and the XR thread keep publishing meanwhile.
+ for(unsigned i=0;i<waits;++i){
+  DWORD waited{};
+  if(!waitNativeCompletion(pending[i].fence.Get(),pending[i].value,50,waited)){logf("stereo pacing: prior eye GPU wait failed target=%llu wait=%lu; resources retained",pending[i].value,waited);return false;}
+  static uint64_t fenceWaits{};if(++fenceWaits==1||fenceWaits%600==0)logf("stereo pacing: prior eye fence waits=%llu; avoiding mono interleave",fenceWaits);
+ }
+ if(timingFrame)collectNativeGpuTiming(timingFrame,timingEye);
  // Publish the previous pair before resetting capture ownership.
  pollNativeColorCapture();
  // Latch gameplay tracking AFTER retirement, before building either eye.
@@ -1029,7 +1036,7 @@ void orderDeferredNativeEyeSubmission(ID3D12CommandQueue* queue){
  auto hr=queue->Wait(pending.Get(),target); // Cross-queue dependency, no CPU wait.
  if(FAILED(hr)){logf("overlap cross-queue wait failed hr=%08lx; draining first eye on CPU",hr);finishDeferredNativeEyeGpu();}
 }
-bool completeNativeEyeGpu(bool deferGpuWait,bool* missingColor,bool* delayedSubmission,ID3D12CommandQueue** retiredQueue){
+bool completeNativeEyeGpu(bool deferGpuWait,bool* missingColor,bool* delayedSubmission,ID3D12CommandQueue** retiredQueue,bool retireOnPublish){
  if(retiredQueue)*retiredQueue=nullptr;
  // Always flush and signal AFTER the whole native recording, not just the
  // early color copy. Experimental overlap postpones the first CPU wait until
@@ -1069,6 +1076,11 @@ bool completeNativeEyeGpu(bool deferGpuWait,bool* missingColor,bool* delayedSubm
   auto& s=state();std::lock_guard lock(s.mutex);if(s.deferredFence)return false;
   s.deferredFence=fence;s.deferredQueue=queue;s.deferredFrame=frame;s.deferredEye=eye;s.deferredValue=target;
   static unsigned reports{};if(reports++<3)logf("overlap first eye queued frame=%llu eye=%u completed=%llu; CPU records next eye before full GPU wait",frame,eye,fence->GetCompletedValue());
+ }else if(retireOnPublish){
+  // The last eye retires asynchronously: the pair publishes only after this
+  // complete fence, and the next pair waits for it before reusing anything.
+  valid=finishDeferredNativeEyeGpu();
+  if(valid){auto& s=state();std::lock_guard lock(s.mutex);s.timingFrame=frame;s.timingEye=eye;}
  }else{
   valid=waitNativeCompletion(fence.Get(),target,waitLimit,waited);
   const bool firstComplete=finishDeferredNativeEyeGpu();valid=valid&&firstComplete;
@@ -1136,11 +1148,14 @@ void nativeColorListsSubmitted(ID3D12CommandQueue* queue,UINT count,ID3D12Comman
   }
  }
 }
-void pollNativeColorCapture(){
- thief::ShadowMapAudit::poll();
- thief::LightingSurfaceAudit::poll();
- thief::WindowLightAudit::poll();
- if(!installed)return;auto& s=state();std::lock_guard lock(s.mutex);
+void pollNativeColorCapture(bool blocking){
+ if(blocking){
+  thief::ShadowMapAudit::poll();
+  thief::LightingSurfaceAudit::poll();
+  thief::WindowLightAudit::poll();
+ }
+ if(!installed)return;auto& s=state();std::unique_lock lock(s.mutex,std::defer_lock);
+ if(blocking)lock.lock();else if(!lock.try_lock())return;
  static uint64_t lastReport{};auto now=GetTickCount64();
  if(now-lastReport>=10000&&s.active){lastReport=now;logf("native color capture visits=%llu gameplayVisits=%llu recordedOrFailed=%u",visits.load(),gameplayVisits.load(),s.used);}
  Capture* captures[]{&s.samples[0],&s.samples[1],&s.graded[0],&s.graded[1],&s.snapshots[0],&s.snapshots[1],&s.snapshots[2],&s.snapshots[3],&s.snapshots[4],&s.snapshots[5]};
@@ -1188,8 +1203,11 @@ void pollNativeColorCapture(){
   }
   D3D12_RANGE none{};c.readback->Unmap(0,&none);
  }
+ // An asynchronously retired eye publishes only after its full native submission.
+ const auto retired=[](const Capture& c){return c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete);};
  if(s.stream&&s.finished&&!s.published&&s.samples[0].reported&&s.samples[1].reported&&
-    (!s.graded[0].recorded||s.graded[0].reported)&&(!s.graded[1].recorded||s.graded[1].reported)){
+    (!s.graded[0].recorded||s.graded[0].reported)&&(!s.graded[1].recorded||s.graded[1].reported)&&
+    (!s.verified||(retired(s.samples[0])&&retired(s.samples[1])))){
   const auto readyColor=[](const Capture& c){return c.recorded&&c.submitted&&c.reported&&c.color&&c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready);};
   const auto source=thief::choosePairColor(readyColor(s.samples[0]),readyColor(s.samples[1]),readyColor(s.graded[0]),readyColor(s.graded[1]));
   const bool graded=source==thief::PairColorSource::graded;
