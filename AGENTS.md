@@ -79,6 +79,11 @@ $p = Get-Process | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.MainWi
 if ($p) { (New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null }
 ```
 
+## Local Paths (owner's PC)
+
+- Installed launcher (release package, `ThiefLauncher.exe`): `C:\Users\axel0\Desktop\Raccourcis\Jeux\VR\Mods\KHARVOX-THIEF`
+- Game install: `D:\Steam\steamapps\common\Uncharted Legacy of Thieves Collection`
+
 ## Setup Commands
 
 Requirements: Windows x64, CMake 3.24+, a C++20 MSVC toolchain (Visual Studio 2022), the Windows SDK.
