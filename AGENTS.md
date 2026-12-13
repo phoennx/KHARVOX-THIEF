@@ -153,6 +153,44 @@ Local, untracked scripts in `perf/` (ignored by `.gitignore`, never commit them 
 3. Report a before/after table. Reference point (2026-12-13, Uncharted 4 Panama prison save, default settings): ~45 FPS, GPU ~66 %, so likely CPU/sync-bound rather than GPU-bound.
 4. A static screenshot does not show comfort or stutter: ask the owner to confirm promising changes in the headset.
 
+### Testing a locally built `dxgi.dll`
+
+The launcher verifies its package hashes, so a rebuilt DLL cannot replace the cached one. The untracked `perf/` scripts run it directly instead:
+
+- `Capture-Env.ps1`: with a game started by the launcher (`Start-Game.ps1 -NoMenu`), saves the environment the launcher gave `u4.exe` to `perf\game-env.json`. Re-run after changing launcher settings.
+- `Start-Custom.ps1 -Dll <path> -Tag <name> [-Env @{THIEF_FG_COMMUNITY='0';THIEF_FRAME_GENERATION='0'}] [-NoMenu]`: copies the DLL into the game folder, starts `u4.exe` with that environment, logs to `perf\logs\<tag>-*.log` and loads the save. **God mode is forced** (the owner's save is a battle).
+- `Stop-Custom.ps1`: stops the game and puts the package `dxgi.dll` back.
+- `Compare-Dll.ps1 -Dll <path> -Tag <name> [-Env ...]`: one full run, then `Measure-Log.ps1` prints the averages of the last 6 five-second log windows (render-thread stages, pairs/s, XR output intervals, fresh/discarded XR frames, GPU ms per eye).
+- `perf\sampler\` is a small sampling profiler (`sampler.exe <pid> <seconds> [threads]`) giving CPU per thread/module and exact `u4.exe` RVA hotspots (`u4-rva.txt`).
+- Keep A/B DLLs as `perf\dxgi-<tag>.dll`. The battle save varies by ±2 pairs/s between runs: repeat a run before trusting a small difference.
+
+Building needs `third_party/circle` from the modder's `circle.zip` (repo root, ignored; the public KHARVOX-CIRCLE lacks `input/velocity_punch.hpp` and `features/menu/reticle_image.hpp`) and the recent amalgamated SafetyHook (v0.7.0; older copies fail on `StartDisabled`).
+
+## Performance Work Log
+
+Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700X, Virtual Desktop at 90 Hz. With FG, the producer is capped at refresh/2 (45 real pairs/s).
+
+**Where the time goes (2026-12-13):**
+- The bottleneck is the **render-thread CPU**: the native renderer runs fully per eye (draw0/draw1 ≈ 7 ms each in the prison yard, ≈ 8.7 ms in the battle). GPU sits around 60–78 %: ~4.5–5.4 ms per eye plus FG ~3.6 ms per pair.
+- Mod hooks cost < 1 % of CPU (sampling profiler). The 10 `NdJobWorkerThread`s look busy, but much of it is spin-waiting (`ntdll` plus the job scheduler at `u4.exe+0x14fc010`).
+- Stereo-vs-mono profile: the top engine functions (`u4.exe+0x19143d0`, `+0x1911db0`, `+0x19b91d0`, `+0x1912140`) cost ~4× per stereo pair. That is per-view draw recording (2 eyes × wider VR FOV), so it is view-dependent.
+- On the GPU, eye 2 already skips one ~0.6 ms batch.
+
+**Kept** — `features/deferred-eye-retire` (in `all-features`):
+- The render thread no longer waits on the CPU for the 2nd eye's GPU completion. The pair publishes only after both complete fences; the XR thread polls publication, only after an async retire (never in Lost Legacy).
+- FG on: render work per pair 18.0 → 13.6 ms, discarded XR frames 2.8 → 0.2 per 5 s, output p99 19.5 → 14.6 ms. FG off: 53.4 → 58.1 pairs/s.
+
+**Tried and rejected (no measurable gain, do not redo without a new idea):**
+- Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
+- `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
+- In-game `AdvDisplayShadows=1` or `AdvDisplayModelQuality=0` (`Uncharted4_data\screeninfo.cfg`): no CPU or GPU change.
+- Sharing CPU work between the eyes (culling/draw recording): judged unrealistic, it would mean rewriting the engine's visibility path.
+
+**Open ideas:**
+- Keep 2 frames in flight without FG (the next pair still waits ~2 ms on the previous eye's GPU); needs a double-buffered capture state.
+- An even 45 Hz cadence without FG when 90 is out of reach.
+- In the battle save the game makes only 42–44 real pairs/s, below the 45 FG cap, so FG misses (10–18 discards per 5 s). Suggested to the owner: 80 Hz in Virtual Desktop (cap 40); result not yet measured.
+
 ## Code Style
 
 - **Keep code simple and optimized.** Prefer the smallest, clearest change that works. No speculative abstractions, no dead code, no unnecessary allocations or work in per-frame paths (render, hooks, input polling).
