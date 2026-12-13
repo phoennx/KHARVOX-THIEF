@@ -81,6 +81,7 @@ struct State {std::mutex mutex;std::array<Capture,2> samples,graded;std::array<C
  thief::NpcLasers npcLasers;
  ComPtr<ID3D12Fence> deferredFence;ComPtr<ID3D12CommandQueue> deferredQueue;uint64_t deferredFrame{},deferredValue{};unsigned deferredEye{};
  uint64_t timingFrame{};unsigned timingEye{}; // Last eye retired asynchronously; GPU timing collected on reuse.
+ bool retirePending{}; // Only then may the XR thread publish the pair.
  std::array<thief::CaptureFenceLane,2> earlyFences,gradedFences;
  std::array<thief::CaptureFenceLane,6> diagnosticFences;
  thief::GradedCapturePolicy capturePolicy;
@@ -934,7 +935,7 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
  for(auto& c:s.samples)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete)))return false;
  for(auto& c:s.graded)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready)))return false;
  s.npcLasers=thief::lostLegacy()&&!rig.cinema?thief::nativeNpcLasers():thief::NpcLasers{};
- s.samples={};s.graded={};s.used=0;s.stream=true;s.verified=false;s.finished=false;s.published=false;s.pairRig=rig;s.nativeHandFocus=nativeHandFocus;s.laser={};s.shot={};s.ammo={};return true;
+ s.samples={};s.graded={};s.used=0;s.stream=true;s.verified=false;s.finished=false;s.published=false;s.retirePending=false;s.pairRig=rig;s.nativeHandFocus=nativeHandFocus;s.laser={};s.shot={};s.ammo={};return true;
 }
 void finishNativeStereoFrame(bool verified){auto& s=state();std::lock_guard lock(s.mutex);s.verified=verified;s.finished=true;for(auto& c:s.snapshots)if(c.frame==s.frame)c.verified=verified;
  if(!verified)s.capturePolicy.observe({},false);
@@ -1080,7 +1081,7 @@ bool completeNativeEyeGpu(bool deferGpuWait,bool* missingColor,bool* delayedSubm
   // The last eye retires asynchronously: the pair publishes only after this
   // complete fence, and the next pair waits for it before reusing anything.
   valid=finishDeferredNativeEyeGpu();
-  if(valid){auto& s=state();std::lock_guard lock(s.mutex);s.timingFrame=frame;s.timingEye=eye;}
+  if(valid){auto& s=state();std::lock_guard lock(s.mutex);s.timingFrame=frame;s.timingEye=eye;s.retirePending=true;}
  }else{
   valid=waitNativeCompletion(fence.Get(),target,waitLimit,waited);
   const bool firstComplete=finishDeferredNativeEyeGpu();valid=valid&&firstComplete;
@@ -1155,7 +1156,7 @@ void pollNativeColorCapture(bool blocking){
   thief::WindowLightAudit::poll();
  }
  if(!installed)return;auto& s=state();std::unique_lock lock(s.mutex,std::defer_lock);
- if(blocking)lock.lock();else if(!lock.try_lock())return;
+ if(blocking)lock.lock();else if(!lock.try_lock()||!s.retirePending)return;
  static uint64_t lastReport{};auto now=GetTickCount64();
  if(now-lastReport>=10000&&s.active){lastReport=now;logf("native color capture visits=%llu gameplayVisits=%llu recordedOrFailed=%u",visits.load(),gameplayVisits.load(),s.used);}
  Capture* captures[]{&s.samples[0],&s.samples[1],&s.graded[0],&s.graded[1],&s.snapshots[0],&s.snapshots[1],&s.snapshots[2],&s.snapshots[3],&s.snapshots[4],&s.snapshots[5]};
@@ -1211,7 +1212,7 @@ void pollNativeColorCapture(bool blocking){
   const auto readyColor=[](const Capture& c){return c.recorded&&c.submitted&&c.reported&&c.color&&c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready);};
   const auto source=thief::choosePairColor(readyColor(s.samples[0]),readyColor(s.samples[1]),readyColor(s.graded[0]),readyColor(s.graded[1]));
   const bool graded=source==thief::PairColorSource::graded;
-  s.published=true;bool accepted=s.verified&&s.samples[0].fsr==s.samples[1].fsr&&s.samples[0].dlss==s.samples[1].dlss&&s.samples[0].inputWidth==s.samples[1].inputWidth&&s.samples[0].inputHeight==s.samples[1].inputHeight&&source!=thief::PairColorSource::unavailable&&((s.samples[0].historyReset&&s.samples[1].historyReset)||(s.samples[0].beforeTemporal&&s.samples[1].beforeTemporal)||(s.samples[0].historyIdentity&&s.samples[1].historyIdentity&&s.samples[0].historyIdentity!=s.samples[1].historyIdentity));
+  s.published=true;s.retirePending=false;bool accepted=s.verified&&s.samples[0].fsr==s.samples[1].fsr&&s.samples[0].dlss==s.samples[1].dlss&&s.samples[0].inputWidth==s.samples[1].inputWidth&&s.samples[0].inputHeight==s.samples[1].inputHeight&&source!=thief::PairColorSource::unavailable&&((s.samples[0].historyReset&&s.samples[1].historyReset)||(s.samples[0].beforeTemporal&&s.samples[1].beforeTemporal)||(s.samples[0].historyIdentity&&s.samples[1].historyIdentity&&s.samples[0].historyIdentity!=s.samples[1].historyIdentity));
   if(source==thief::PairColorSource::unavailable&&(s.samples[0].metadataOnly||s.samples[1].metadataOnly)){
    ++captureStats.missing;
    logf("graded capture missing frame=%llu metadataOnly=%d,%d gradedRecorded=%d,%d; pair withheld, early copies restored next pair, native GPU retirement unchanged",s.frame,s.samples[0].metadataOnly,s.samples[1].metadataOnly,s.graded[0].recorded,s.graded[1].recorded);
