@@ -164,7 +164,7 @@ The launcher verifies its package hashes, so a rebuilt DLL cannot replace the ca
 - `perf\sampler\` is a small sampling profiler (`sampler.exe <pid> <seconds> [threads]`) giving CPU per thread/module and exact `u4.exe` RVA hotspots (`u4-rva.txt`).
 - Keep A/B DLLs as `perf\dxgi-<tag>.dll`. The battle save varies by ±2 pairs/s between runs: repeat a run before trusting a small difference.
 
-Building needs `third_party/circle` from the modder's `circle.zip` (repo root, ignored; the public KHARVOX-CIRCLE lacks `input/velocity_punch.hpp` and `features/menu/reticle_image.hpp`) and the recent amalgamated SafetyHook (v0.7.0; older copies fail on `StartDisabled`).
+Building needs `third_party/circle` from the modder's `circle.zip` (repo root, ignored; the public KHARVOX-CIRCLE lacks `input/velocity_punch.hpp` and `features/menu/reticle_image.hpp`). The same files are tracked on the fork's `main` only, in `vendor/circle/` (original modder's code, added 2026-12-19 at the owner's request); restore with `git archive origin/main vendor/circle | tar -x --strip-components=1 -C third_party` and the recent amalgamated SafetyHook (v0.7.0; older copies fail on `StartDisabled`).
 
 ## Performance Work Log
 
@@ -210,6 +210,7 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 - `.gitignore` ignores **everything** and whitelists public files (`src/*.cpp|hpp|def`, `src/launcher/*.cs`, `tools/*.cpp|hpp`, selected assets). A new file of another type or in a new folder is silently ignored: either `git add -f` it or, in a feature branch, extend the whitelist.
 - `AGENTS.md` on `main` is tracked with `git add -f` for the same reason; do not add it to `.gitignore` in feature branches.
 - Do not commit `third_party/`, build outputs, game files or private runtime assets.
+- `vendor/circle/` exists **only** on the fork's `main`, like `AGENTS.md` (`git add -f`); never bring it into a `features/*` branch, `all-features` or an upstream PR. It is kept outside `third_party/` on purpose: a tracked `third_party/circle` would be deleted from the working tree on every switch from `main` to a feature branch.
 
 ## Pull Request Guidelines
 
