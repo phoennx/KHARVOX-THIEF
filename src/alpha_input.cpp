@@ -714,13 +714,14 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    body!=BodyContext::Vehicle&&body!=BodyContext::MountedWeapon);
  };
  // Hold-grip weapons: the held grip keeps the gun without also sending its
- // interact/reload Y. B reloads instead and A requests focus (L3).
- const auto applyHoldGripButtons=[&](XINPUT_GAMEPAD& xr,const MappedMotion& mapped,bool armed,bool nativeHands){
+ // interact/reload Y. B reloads instead and A requests focus (L3). B's Y is
+ // a deliberate press: the later shoulder/cocking grip gates must keep it.
+ const auto applyHoldGripButtons=[&](XINPUT_GAMEPAD& xr,MappedMotion& mapped,bool armed,bool nativeHands){
   if(!alphaSettings().holdGripWeapons)return;
   if(armed){
    mapper.consumeGripInteraction();
    if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
-   if(holdButtons.reload)xr.wButtons|=XINPUT_GAMEPAD_Y;
+   if(holdButtons.reload){xr.wButtons|=XINPUT_GAMEPAD_Y;mapped.contextInteract=true;}
   }
   if(holdButtons.focus&&!nativeHands)xr.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
  };
