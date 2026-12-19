@@ -71,13 +71,13 @@ static class LaunchSettings {
   if(!(s["cinema_room"] is bool))throw new InvalidDataException("Invalid setting: cinema_room");
   if(!s.ContainsKey("manual_climbing"))s["manual_climbing"]=false;
   if(!(s["manual_climbing"] is bool))throw new InvalidDataException("Invalid setting: manual_climbing");
-  if(!s.ContainsKey("one_hand_laser"))s["one_hand_laser"]=false;
+  if(!s.ContainsKey("one_hand_laser"))s["one_hand_laser"]=true;
   if(!(s["one_hand_laser"] is bool))throw new InvalidDataException("Invalid setting: one_hand_laser");
-  if(!s.ContainsKey("same_side_sidearm"))s["same_side_sidearm"]=false;
+  if(!s.ContainsKey("same_side_sidearm"))s["same_side_sidearm"]=true;
   if(!(s["same_side_sidearm"] is bool))throw new InvalidDataException("Invalid setting: same_side_sidearm");
-  if(!s.ContainsKey("physical_crouch"))s["physical_crouch"]=true;
+  if(!s.ContainsKey("physical_crouch"))s["physical_crouch"]=false;
   if(!(s["physical_crouch"] is bool))throw new InvalidDataException("Invalid setting: physical_crouch");
-  if(!s.ContainsKey("hold_grip_weapons"))s["hold_grip_weapons"]=false;
+  if(!s.ContainsKey("hold_grip_weapons"))s["hold_grip_weapons"]=true;
   if(!(s["hold_grip_weapons"] is bool))throw new InvalidDataException("Invalid setting: hold_grip_weapons");
   if(!s.ContainsKey("left_hand_mode"))s["left_hand_mode"]="off";
   Choice(s,"left_hand_mode","off","full","sticks","standard-sticks");
