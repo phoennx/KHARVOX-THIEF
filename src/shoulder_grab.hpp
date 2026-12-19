@@ -34,7 +34,7 @@ inline bool nearTrackingShoulder(const XrPosef& head,const XrVector3f& hand,unsi
  const float dx=(x-.20f)/.22f,dy=(y+.20f)/.24f,dz=(z-.08f)/.24f;
  return dx*dx+dy*dy+dz*dz<=1.f;
 }
-inline bool nearWeaponSideHolster(const XrPosef& head,const XrVector3f& hand,bool leftHanded){
+inline bool nearWeaponSideHolster(const XrPosef& head,const XrVector3f& hand,bool leftHanded,bool sameSide=false){
  using namespace circlevr;
  const Quat q{head.orientation.x,head.orientation.y,head.orientation.z,head.orientation.w};
  const float norm=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
@@ -44,9 +44,11 @@ inline bool nearWeaponSideHolster(const XrPosef& head,const XrVector3f& hand,boo
  if(length(forward)<.2f)return false;
  forward=normalize(forward);
  const auto right=cross(forward,{0,1,0});
- const float side=dot(delta,right)*(leftHanded?1.f:-1.f);
+ const float side=dot(delta,right)*(leftHanded!=sameSide?1.f:-1.f);
  if(side<.055f||delta.y>-.22f||delta.y<-.72f)return false;
- const float x=(side-.22f)/.26f,y=(delta.y+.45f)/.26f,z=(dot(delta,forward)-.13f)/.36f;
+ // A same-side holster sits on the hip instead of reaching across the belly,
+ // so waist-height grips in front of the weapon hand keep their interaction.
+ const float x=(side-.22f)/.26f,y=(delta.y+.45f)/.26f,z=sameSide?dot(delta,forward)/.25f:(dot(delta,forward)-.13f)/.36f;
  return x*x+y*y+z*z<=1.f;
 }
 class ShoulderGrabs {
@@ -54,7 +56,7 @@ class ShoulderGrabs {
  std::array<bool,2> ready{},old{},reserved{};
 public:
  struct Result {unsigned pressed{};std::array<bool,2> consumed{};bool hip{};};
- Result update(const hands::Snapshot& s,const MappedMotion& mapped,NativeInputIdentity identity,bool eligible,uint64_t now,bool manualLeft=false,bool leftHanded=false,bool splitHolsters=false){
+ Result update(const hands::Snapshot& s,const MappedMotion& mapped,NativeInputIdentity identity,bool eligible,uint64_t now,bool manualLeft=false,bool leftHanded=false,bool splitHolsters=false,bool sameSideHip=false){
   if(owner!=identity||session!=s.session||epoch!=s.bindingsEpoch){
    *this={};owner=identity;session=s.session;epoch=s.bindingsEpoch;
   }
@@ -68,8 +70,9 @@ public:
     ready[h]=false;
     // Firing wins. Both-grip strikes win except at the explicit manual-ammo
     // shoulder. A rejected grip needs release; a held grip cannot trigger a swap.
-    const bool hip=h==1&&splitHolsters&&nearWeaponSideHolster(s.head,s.hands[h].grip.position,leftHanded);
     const bool shoulder=nearTrackingShoulder(s.head,s.hands[h].grip.position,leftHanded?1-h:h,manualLeft,leftHanded);
+    // A same-side hip touches the shoulder zone; the long gun keeps the overlap.
+    const bool hip=h==1&&splitHolsters&&!(sameSideHip&&shoulder)&&nearWeaponSideHolster(s.head,s.hands[h].grip.position,leftHanded,sameSideHip);
     if((!mapped.grips[1-h]||(h==0&&manualLeft))&&s.hands[0].trigger<.1f&&s.hands[1].trigger<.1f&&
        !s.hands[h].lower&&!s.hands[h].upper&&!s.hands[h].click&&!s.hands[h].menu&&
        !mapped.dpadLayer&&(hip||shoulder)){
