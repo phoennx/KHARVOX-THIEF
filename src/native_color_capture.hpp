@@ -24,6 +24,8 @@ void observeNativeColorDispatch(ID3D12GraphicsCommandList* list, UINT x, UINT y,
 bool completeNativeEyeGpu(bool deferGpuWait=false,bool* missingColor=nullptr,bool* delayedSubmission=nullptr,ID3D12CommandQueue** retiredQueue=nullptr,bool retireOnPublish=false);
 bool nativeStereoRecoveryReady();
 bool finishDeferredNativeEyeGpu();
+// Before recording the second eye: wait for the previous pair's last eye, then publish it.
+bool retireParkedNativeStereoPair();
 void orderDeferredNativeEyeSubmission(ID3D12CommandQueue* queue);
 
 void setNativeBaselineCapture(bool enabled);

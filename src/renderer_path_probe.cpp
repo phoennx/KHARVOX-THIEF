@@ -790,6 +790,9 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  if(!pairProbe)return;
  ULONG_PTR low{},high{};GetCurrentThreadStackLimits(&low,&high);uintptr_t stack=reinterpret_cast<uintptr_t>(&after);
  if(stack<low||stack>high||stack-low<256*1024){logf("pair reproduction refused: insufficient stack");return;}
+ // The previous pair's last eye may still run on the GPU (it overlapped this
+ // pair's first eye). Retire it before the same eye is recorded again.
+ if(continuousMode&&!retireParkedNativeStereoPair()){completion.fatal=true;logf("stereo pair stopped: previous pair GPU retirement failed");return;}
  // The native grenade arc owns only one draw's worth of mapped vertices.
  // Recycle it after first-eye retirement, including experimental GPU overlap.
  if(!thief::GrenadeArcBuffers::prepareReplay()){completion.fatal=true;logf("stereo pair stopped: grenade arc buffer retirement failed");return;}

@@ -76,12 +76,18 @@ struct SsrEye {
  ComPtr<ID3D12Resource> source;
  bool requestedValid{},copied{};
 };
-struct State {std::mutex mutex;std::array<Capture,2> samples,graded;std::array<Capture,6> snapshots;uint64_t snapshotFrame{};unsigned used{},eye{};bool baseline{},active{},stream{},verified{},finished{},published{},previousViewValid{};thief::StereoRig pairRig;std::array<thief::LaserSightRay,2> laser,shot;std::array<thief::ManualReloadVisual,2> ammo;uintptr_t params{},camera{};uint64_t frame{},rig{};
- bool nativeHandFocus{};
+// Everything a recorded pair needs until its publication.
+struct PairCapture {std::array<Capture,2> samples,graded;bool stream{},verified{},finished{},published{};thief::StereoRig pairRig;std::array<thief::LaserSightRay,2> laser,shot;std::array<thief::ManualReloadVisual,2> ammo;uint64_t frame{};
  thief::NpcLasers npcLasers;
+ bool retirePending{}; // Only then may the XR thread publish the pair.
+};
+struct State : PairCapture {std::mutex mutex;std::array<Capture,6> snapshots;uint64_t snapshotFrame{};unsigned used{},eye{};bool baseline{},active{},previousViewValid{};uintptr_t params{},camera{};uint64_t rig{};
+ bool nativeHandFocus{};
  ComPtr<ID3D12Fence> deferredFence;ComPtr<ID3D12CommandQueue> deferredQueue;uint64_t deferredFrame{},deferredValue{};unsigned deferredEye{};
  uint64_t timingFrame{};unsigned timingEye{}; // Last eye retired asynchronously; GPU timing collected on reuse.
- bool retirePending{}; // Only then may the XR thread publish the pair.
+ // The previous verified pair while its last eye still runs on the GPU: the
+ // next pair records its first eye meanwhile, and retires this before its second.
+ PairCapture parked;
  std::array<thief::CaptureFenceLane,2> earlyFences,gradedFences;
  std::array<thief::CaptureFenceLane,6> diagnosticFences;
  thief::GradedCapturePolicy capturePolicy;
@@ -870,12 +876,46 @@ void installNativeColorCapture(){
  }
  logf("per-eye SSR color history installed=%d; previous color isolated, native reflection shader/depth/motion retained",ssrHistoryInstalled.load());
 }
+namespace {
+// Only the last eye of a verified, asynchronously retired pair may still run on
+// the GPU; every capture is submitted. Caller holds State::mutex.
+bool parkable(const State& s){
+ if(s.parked.finished||!s.stream||!s.finished||!s.verified||s.published||!s.retirePending)return false;
+ unsigned running{};
+ for(const auto& c:s.samples)if(c.recorded){
+  if(!c.submitted||!c.fence)return false;
+  running+=!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete);
+ }
+ for(const auto& c:s.graded)if(c.recorded&&(!c.submitted||!c.fence))return false;
+ return running<=1;
+}
+}
+bool retireParkedNativeStereoPair(){
+ ComPtr<ID3D12Fence> fences[2];uint64_t targets[2]{},timingFrame{};unsigned timingEye{};
+ {
+  auto& s=state();std::lock_guard lock(s.mutex);if(!s.parked.finished)return true;
+  for(unsigned i=0;i<2;++i)if(s.parked.samples[i].recorded){fences[i]=s.parked.samples[i].fence;targets[i]=s.parked.samples[i].fenceValues.complete;}
+  if(s.timingFrame==s.parked.frame){timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;}
+ }
+ for(unsigned i=0;i<2;++i){
+  DWORD waited{};
+  if(fences[i]&&!waitNativeCompletion(fences[i].Get(),targets[i],50,waited)){logf("stereo pacing: parked pair GPU wait failed target=%llu wait=%lu; resources retained",targets[i],waited);return false;}
+ }
+ if(timingFrame)collectNativeGpuTiming(timingFrame,timingEye);
+ pollNativeColorCapture();
+ auto& s=state();std::lock_guard lock(s.mutex);
+ if(s.parked.finished){logf("parked stereo pair frame=%llu retired without publication; dropped",s.parked.frame);s.parked={};}
+ static uint64_t retired{};if(++retired==1||retired%3600==0)logf("stereo pair overlap: parked pairs retired=%llu; next first eye recorded during previous last eye GPU",retired);
+ return true;
+}
 bool beginNativeStereoFrame(thief::StereoRig& rig){
  // Present's poll can precede GPU completion. Checking only its cached
  // `reported` bit here used to insert an ordinary mono render between eye pairs.
  // Recheck at the point of reuse and pace already submitted work, without
  // releasing or overwriting any resources whose fence has not completed.
  pollNativeColorCapture();
+ // A pair parked by an attempt that stopped before its second eye retires first.
+ if(!retireParkedNativeStereoPair())return false;
  struct PendingFence {ComPtr<ID3D12Fence> fence;uint64_t value{};} pending[2];unsigned waits{};
  uint64_t timingFrame{};unsigned timingEye{};
  {
@@ -896,13 +936,16 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
    logf("stereo recovery retired delayed eye fence frame=%llu; both native GPU completions confirmed before reuse",s.deferredFrame);
    s.deferredFence.Reset();s.deferredQueue.Reset();s.deferredValue=0;
   }
-  for(auto& c:s.samples)if(c.recorded){
-   if(!c.submitted)return false; // Never wait for CPU submission under this lock.
-   auto value=c.fence->GetCompletedValue();
-   if(value==UINT64_MAX)return false;
-   if(!thief::captureFenceReached(value,c.fenceValues.complete)){pending[waits]={c.fence,c.fenceValues.complete};++waits;}
+  // A parkable pair keeps its last eye running; it retires before our second eye.
+  if(!parkable(s)){
+   for(auto& c:s.samples)if(c.recorded){
+    if(!c.submitted)return false; // Never wait for CPU submission under this lock.
+    auto value=c.fence->GetCompletedValue();
+    if(value==UINT64_MAX)return false;
+    if(!thief::captureFenceReached(value,c.fenceValues.complete)){pending[waits]={c.fence,c.fenceValues.complete};++waits;}
+   }
+   timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;
   }
-  timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;
  }
  // Wait outside the lock: Present and the XR thread keep publishing meanwhile.
  for(unsigned i=0;i<waits;++i){
@@ -932,8 +975,12 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
  if(!installed||s.active||s.deferredFence)return false;
  // Do not recycle the CPU camera/constants until BOTH native submissions finish.
  // Completed textures keep COM ownership in the bridge/presenter; never overwritten.
- for(auto& c:s.samples)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete)))return false;
- for(auto& c:s.graded)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready)))return false;
+ // A parked pair keeps its own captures until it publishes.
+ if(parkable(s))s.parked=static_cast<const PairCapture&>(s);
+ else{
+  for(auto& c:s.samples)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete)))return false;
+  for(auto& c:s.graded)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready)))return false;
+ }
  s.npcLasers=thief::lostLegacy()&&!rig.cinema?thief::nativeNpcLasers():thief::NpcLasers{};
  s.samples={};s.graded={};s.used=0;s.stream=true;s.verified=false;s.finished=false;s.published=false;s.retirePending=false;s.pairRig=rig;s.nativeHandFocus=nativeHandFocus;s.laser={};s.shot={};s.ammo={};return true;
 }
@@ -1033,9 +1080,17 @@ void orderDeferredNativeEyeSubmission(ID3D12CommandQueue* queue){
  {auto& s=state();std::lock_guard lock(s.mutex);
   if(s.active&&s.deferredFence&&s.frame==s.deferredFrame&&s.eye!=s.deferredEye&&queue!=s.deferredQueue.Get()){pending=s.deferredFence;target=s.deferredValue;}
  }
- if(!pending)return; // Same queue already orders all left commands before right.
- auto hr=queue->Wait(pending.Get(),target); // Cross-queue dependency, no CPU wait.
- if(FAILED(hr)){logf("overlap cross-queue wait failed hr=%08lx; draining first eye on CPU",hr);finishDeferredNativeEyeGpu();}
+ if(pending){ // Same queue already orders all left commands before right.
+  auto hr=queue->Wait(pending.Get(),target); // Cross-queue dependency, no CPU wait.
+  if(FAILED(hr)){logf("overlap cross-queue wait failed hr=%08lx; draining first eye on CPU",hr);finishDeferredNativeEyeGpu();}
+ }
+ // The same for a parked pair's last eye on another queue.
+ ComPtr<ID3D12Fence> parked[2];uint64_t targets[2]{};
+ {auto& s=state();std::lock_guard lock(s.mutex);
+  if(s.active&&s.parked.finished)for(unsigned i=0;i<2;++i){const auto& c=s.parked.samples[i];
+   if(c.recorded&&c.fence&&c.queue.Get()!=queue&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete)){parked[i]=c.fence;targets[i]=c.fenceValues.complete;}}
+ }
+ for(unsigned i=0;i<2;++i)if(parked[i]&&FAILED(queue->Wait(parked[i].Get(),targets[i]))){logf("parked pair cross-queue wait failed; retiring it on CPU");retireParkedNativeStereoPair();break;}
 }
 bool completeNativeEyeGpu(bool deferGpuWait,bool* missingColor,bool* delayedSubmission,ID3D12CommandQueue** retiredQueue,bool retireOnPublish){
  if(retiredQueue)*retiredQueue=nullptr;
@@ -1111,6 +1166,7 @@ bool nativeStereoRecoveryReady(){
  for(const auto& c:s.samples)if(!thief::captureRecoveryReady(c.recorded,c.submitted&&c.fence,true,c.completion,c.fence?c.fence->GetCompletedValue():0,c.fenceValues))return false;
  for(const auto& c:s.graded)if(!thief::captureRecoveryReady(c.recorded,c.submitted&&c.fence,false,c.completion,c.fence?c.fence->GetCompletedValue():0,c.fenceValues))return false;
  if(s.deferredFence&&!thief::captureFenceReached(s.deferredFence->GetCompletedValue(),s.deferredValue))return false;
+ for(const auto& c:s.parked.samples)if(c.recorded&&c.fence&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete))return false;
  return true;
 }
 void setNativeBaselineCapture(bool enabled){
@@ -1149,6 +1205,81 @@ void nativeColorListsSubmitted(ID3D12CommandQueue* queue,UINT count,ID3D12Comman
   }
  }
 }
+// Caller holds State::mutex.
+void publishPair(State& s,PairCapture& p){
+ const auto retired=[](const Capture& c){return c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete);};
+ if(p.stream&&p.finished&&!p.published&&p.samples[0].reported&&p.samples[1].reported&&
+    (!p.graded[0].recorded||p.graded[0].reported)&&(!p.graded[1].recorded||p.graded[1].reported)&&
+    (!p.verified||(retired(p.samples[0])&&retired(p.samples[1])))){
+  const auto readyColor=[](const Capture& c){return c.recorded&&c.submitted&&c.reported&&c.color&&c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready);};
+  const auto source=thief::choosePairColor(readyColor(p.samples[0]),readyColor(p.samples[1]),readyColor(p.graded[0]),readyColor(p.graded[1]));
+  const bool graded=source==thief::PairColorSource::graded;
+  p.published=true;p.retirePending=false;bool accepted=p.verified&&p.samples[0].fsr==p.samples[1].fsr&&p.samples[0].dlss==p.samples[1].dlss&&p.samples[0].inputWidth==p.samples[1].inputWidth&&p.samples[0].inputHeight==p.samples[1].inputHeight&&source!=thief::PairColorSource::unavailable&&((p.samples[0].historyReset&&p.samples[1].historyReset)||(p.samples[0].beforeTemporal&&p.samples[1].beforeTemporal)||(p.samples[0].historyIdentity&&p.samples[1].historyIdentity&&p.samples[0].historyIdentity!=p.samples[1].historyIdentity));
+  if(source==thief::PairColorSource::unavailable&&(p.samples[0].metadataOnly||p.samples[1].metadataOnly)){
+   ++captureStats.missing;
+   logf("graded capture missing frame=%llu metadataOnly=%d,%d gradedRecorded=%d,%d; pair withheld, early copies restored next pair, native GPU retirement unchanged",p.frame,p.samples[0].metadataOnly,p.samples[1].metadataOnly,p.graded[0].recorded,p.graded[1].recorded);
+  }
+  if(accepted&&thief::lostLegacy()&&!p.pairRig.cinema){
+   thief::shareStereoLaserContact(p.laser[0],p.laser[1]);
+   // The simulation can be tens of milliseconds ahead of the first image
+   // containing a shot. Both eyes and Frame Generation inherit one timeline.
+   static thief::ShotPresentationClock clock;
+   for(auto& shot:p.shot)clock.stamp(shot,p.pairRig.locatedAt);
+  }
+  if(accepted)for(unsigned i=0;i<2;++i){auto& c=p.samples[i];auto& output=graded?p.graded[i]:c;thief::StereoEye eye;
+   circlevr::Mat4 laserView;memcpy(laserView.m.data(),c.camera.data()+0x40,64);
+   const auto& lp=p.pairRig.views[i].pose;
+   const auto laser=thief::laserSightToLocal(p.laser[i],laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
+   eye.ammo=p.ammo[i];eye.depthPose=lp;
+   if(eye.ammo.valid||eye.ammo.scopeValid){
+    const circlevr::Pose localEye{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}};
+    auto worldToLocal=[&](circlevr::Vec3 p){const auto v=laserView*circlevr::Vec4{p.x,p.y,p.z,1};return circlevr::transformPoint(localEye,{-v.x/thief::alphaSettings().scale,v.y/thief::alphaSettings().scale,-v.z/thief::alphaSettings().scale});};
+    auto convertPose=[&](circlevr::Pose& pose){
+     const auto centre=worldToLocal(pose.position);
+     const auto x=worldToLocal(circlevr::transformPoint(pose,{1,0,0}))-centre;
+     const auto y=worldToLocal(circlevr::transformPoint(pose,{0,1,0}))-centre;
+     const auto z=worldToLocal(circlevr::transformPoint(pose,{0,0,1}))-centre;
+     pose={thief::reloadBasis(circlevr::normalize(x),circlevr::normalize(y),circlevr::normalize(z)),centre};
+    };
+    convertPose(eye.ammo.pose);convertPose(eye.ammo.scopePose);
+   }
+   eye.color=output.color;eye.storage=output.storage;eye.fence=output.fence;eye.readyValue=output.fenceValues.ready;eye.renderFrame=c.frame;eye.rig=p.pairRig;eye.eye=i;eye.laser=laser;
+   if(thief::lostLegacy()&&!p.pairRig.cinema){
+    eye.worldLaser=p.laser[i];eye.weaponRecenter=thief::firstPersonRecenterSerial();
+    for(unsigned n=0;n<p.npcLasers.count;++n){
+     const auto& beam=p.npcLasers.beams[n];
+     thief::LaserSightRay segment;segment.from=beam.from;segment.to=beam.to;segment.valid=true;
+     const auto local=thief::laserSightToLocal(segment,laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
+     if(local.valid)eye.npcLasers.beams[eye.npcLasers.count++]={local.from,local.to,beam.sampledAt,beam.tracer};
+    }
+    thief::attachShotFlash(p.shot[i],c.frame,i);
+    eye.shotVisual=thief::laserSightToLocal(p.shot[i],laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
+   }
+   eye.nativeViewApplied=true;eye.frozenStateVerified=p.verified;eye.historyReset=c.historyReset;eye.historyIdentity=c.historyIdentity;eye.beforeTemporal=c.beforeTemporal;eye.linearHdr=!graded;eye.tonemappedLinear=false;eye.colorSpace=graded?DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:DXGI_COLOR_SPACE_CUSTOM;
+   eye.dlss=c.dlss;eye.inputWidth=c.inputWidth;eye.inputHeight=c.inputHeight;
+   eye.frameGeneration=c.frameGeneration;
+   if(!thief::nativeEyeFov(c.camera,eye.renderedFov)){accepted=false;break;}
+   static unsigned fovReports{};if(fovReports++<2){const auto& f=eye.renderedFov;const auto& requested=eye.rig.views[i].fov;logf("native eye raster FOV eye=%u frame=%llu rendered=(%.5f %.5f %.5f %.5f) located=(%.5f %.5f %.5f %.5f) matrixProtected=%u; XR uses rendered FOV",i,c.frame,f.angleLeft,f.angleRight,f.angleUp,f.angleDown,requested.angleLeft,requested.angleRight,requested.angleUp,requested.angleDown,c.camera[0x3e3]);}
+   accepted=thief::publishStereoEye(std::move(eye))&&accepted;
+  }
+  if(thief::lostLegacy()&&!thief::cinemaGame())thief::finishWeaponFireView(p.frame,accepted&&!p.pairRig.cinema);
+  s.capturePolicy.observe({p.samples[0].captureKey,p.samples[1].captureKey},accepted&&graded);
+  if(accepted){
+   const auto& left=p.samples[0];const auto& right=p.samples[1];
+   const auto path=left.fsr?thief::EarlyColorPath::fsr:left.dlss?thief::EarlyColorPath::dlss:
+     left.beforeTemporal?thief::EarlyColorPath::spatial:thief::EarlyColorPath::taa;
+   static auto lastPath=thief::EarlyColorPath::unknown;
+   if(path!=lastPath){
+    logf("stereo render path=%s frame=%llu eyeSize=%llux%u graded=%d separateHistory=%d preTemporal=%d/%d",
+     left.fsr?"FSR2":left.dlss?"DLSS":left.beforeTemporal?"native spatial":"native TAA",left.frame,
+     left.captureKey.width,left.captureKey.height,graded,left.historyIdentity&&right.historyIdentity&&left.historyIdentity!=right.historyIdentity,left.beforeTemporal,right.beforeTemporal);
+    lastPath=path;
+   }
+  }
+  ++captureStats.pairs;reportCaptureStats();
+  static uint64_t pairs{};if(++pairs==1||pairs%300==0)logf("native stereo pair=%llu frame=%llu accepted=%d beforeTemporal=%d,%d history=%p,%p nativeGraded=%d; paired color with original depth/motion guides",pairs,p.frame,accepted,p.samples[0].beforeTemporal,p.samples[1].beforeTemporal,(void*)p.samples[0].historyIdentity,(void*)p.samples[1].historyIdentity,graded);
+ }
+}
 void pollNativeColorCapture(bool blocking){
  if(blocking){
   thief::ShadowMapAudit::poll();
@@ -1156,10 +1287,10 @@ void pollNativeColorCapture(bool blocking){
   thief::WindowLightAudit::poll();
  }
  if(!installed)return;auto& s=state();std::unique_lock lock(s.mutex,std::defer_lock);
- if(blocking)lock.lock();else if(!lock.try_lock()||!s.retirePending)return;
+ if(blocking)lock.lock();else if(!lock.try_lock()||(!s.retirePending&&!s.parked.finished))return;
  static uint64_t lastReport{};auto now=GetTickCount64();
  if(now-lastReport>=10000&&s.active){lastReport=now;logf("native color capture visits=%llu gameplayVisits=%llu recordedOrFailed=%u",visits.load(),gameplayVisits.load(),s.used);}
- Capture* captures[]{&s.samples[0],&s.samples[1],&s.graded[0],&s.graded[1],&s.snapshots[0],&s.snapshots[1],&s.snapshots[2],&s.snapshots[3],&s.snapshots[4],&s.snapshots[5]};
+ Capture* captures[]{&s.samples[0],&s.samples[1],&s.graded[0],&s.graded[1],&s.snapshots[0],&s.snapshots[1],&s.snapshots[2],&s.snapshots[3],&s.snapshots[4],&s.snapshots[5],&s.parked.samples[0],&s.parked.samples[1],&s.parked.graded[0],&s.parked.graded[1]};
  for(auto* ptr:captures){auto& c=*ptr;if(!(c.submitted&&!c.reported))continue;auto value=c.fence->GetCompletedValue();if(value!=UINT64_MAX&&!thief::captureFenceReached(value,c.fenceValues.ready))continue;
   if(c.diagnostic&&c.frame==s.frame&&!s.finished)continue;
   c.reported=true;
@@ -1205,76 +1336,7 @@ void pollNativeColorCapture(bool blocking){
   D3D12_RANGE none{};c.readback->Unmap(0,&none);
  }
  // An asynchronously retired eye publishes only after its full native submission.
- const auto retired=[](const Capture& c){return c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete);};
- if(s.stream&&s.finished&&!s.published&&s.samples[0].reported&&s.samples[1].reported&&
-    (!s.graded[0].recorded||s.graded[0].reported)&&(!s.graded[1].recorded||s.graded[1].reported)&&
-    (!s.verified||(retired(s.samples[0])&&retired(s.samples[1])))){
-  const auto readyColor=[](const Capture& c){return c.recorded&&c.submitted&&c.reported&&c.color&&c.fence&&thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready);};
-  const auto source=thief::choosePairColor(readyColor(s.samples[0]),readyColor(s.samples[1]),readyColor(s.graded[0]),readyColor(s.graded[1]));
-  const bool graded=source==thief::PairColorSource::graded;
-  s.published=true;s.retirePending=false;bool accepted=s.verified&&s.samples[0].fsr==s.samples[1].fsr&&s.samples[0].dlss==s.samples[1].dlss&&s.samples[0].inputWidth==s.samples[1].inputWidth&&s.samples[0].inputHeight==s.samples[1].inputHeight&&source!=thief::PairColorSource::unavailable&&((s.samples[0].historyReset&&s.samples[1].historyReset)||(s.samples[0].beforeTemporal&&s.samples[1].beforeTemporal)||(s.samples[0].historyIdentity&&s.samples[1].historyIdentity&&s.samples[0].historyIdentity!=s.samples[1].historyIdentity));
-  if(source==thief::PairColorSource::unavailable&&(s.samples[0].metadataOnly||s.samples[1].metadataOnly)){
-   ++captureStats.missing;
-   logf("graded capture missing frame=%llu metadataOnly=%d,%d gradedRecorded=%d,%d; pair withheld, early copies restored next pair, native GPU retirement unchanged",s.frame,s.samples[0].metadataOnly,s.samples[1].metadataOnly,s.graded[0].recorded,s.graded[1].recorded);
-  }
-  if(accepted&&thief::lostLegacy()&&!s.pairRig.cinema){
-   thief::shareStereoLaserContact(s.laser[0],s.laser[1]);
-   // The simulation can be tens of milliseconds ahead of the first image
-   // containing a shot. Both eyes and Frame Generation inherit one timeline.
-   static thief::ShotPresentationClock clock;
-   for(auto& shot:s.shot)clock.stamp(shot,s.pairRig.locatedAt);
-  }
-  if(accepted)for(unsigned i=0;i<2;++i){auto& c=s.samples[i];auto& output=graded?s.graded[i]:c;thief::StereoEye eye;
-   circlevr::Mat4 laserView;memcpy(laserView.m.data(),c.camera.data()+0x40,64);
-   const auto& lp=s.pairRig.views[i].pose;
-   const auto laser=thief::laserSightToLocal(s.laser[i],laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
-   eye.ammo=s.ammo[i];eye.depthPose=lp;
-   if(eye.ammo.valid||eye.ammo.scopeValid){
-    const circlevr::Pose localEye{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}};
-    auto worldToLocal=[&](circlevr::Vec3 p){const auto v=laserView*circlevr::Vec4{p.x,p.y,p.z,1};return circlevr::transformPoint(localEye,{-v.x/thief::alphaSettings().scale,v.y/thief::alphaSettings().scale,-v.z/thief::alphaSettings().scale});};
-    auto convertPose=[&](circlevr::Pose& pose){
-     const auto centre=worldToLocal(pose.position);
-     const auto x=worldToLocal(circlevr::transformPoint(pose,{1,0,0}))-centre;
-     const auto y=worldToLocal(circlevr::transformPoint(pose,{0,1,0}))-centre;
-     const auto z=worldToLocal(circlevr::transformPoint(pose,{0,0,1}))-centre;
-     pose={thief::reloadBasis(circlevr::normalize(x),circlevr::normalize(y),circlevr::normalize(z)),centre};
-    };
-    convertPose(eye.ammo.pose);convertPose(eye.ammo.scopePose);
-   }
-   eye.color=output.color;eye.storage=output.storage;eye.fence=output.fence;eye.readyValue=output.fenceValues.ready;eye.renderFrame=c.frame;eye.rig=s.pairRig;eye.eye=i;eye.laser=laser;
-   if(thief::lostLegacy()&&!s.pairRig.cinema){
-    eye.worldLaser=s.laser[i];eye.weaponRecenter=thief::firstPersonRecenterSerial();
-    for(unsigned n=0;n<s.npcLasers.count;++n){
-     const auto& beam=s.npcLasers.beams[n];
-     thief::LaserSightRay segment;segment.from=beam.from;segment.to=beam.to;segment.valid=true;
-     const auto local=thief::laserSightToLocal(segment,laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
-     if(local.valid)eye.npcLasers.beams[eye.npcLasers.count++]={local.from,local.to,beam.sampledAt,beam.tracer};
-    }
-    thief::attachShotFlash(s.shot[i],c.frame,i);
-    eye.shotVisual=thief::laserSightToLocal(s.shot[i],laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
-   }
-   eye.nativeViewApplied=true;eye.frozenStateVerified=s.verified;eye.historyReset=c.historyReset;eye.historyIdentity=c.historyIdentity;eye.beforeTemporal=c.beforeTemporal;eye.linearHdr=!graded;eye.tonemappedLinear=false;eye.colorSpace=graded?DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:DXGI_COLOR_SPACE_CUSTOM;
-   eye.dlss=c.dlss;eye.inputWidth=c.inputWidth;eye.inputHeight=c.inputHeight;
-   eye.frameGeneration=c.frameGeneration;
-   if(!thief::nativeEyeFov(c.camera,eye.renderedFov)){accepted=false;break;}
-   static unsigned fovReports{};if(fovReports++<2){const auto& f=eye.renderedFov;const auto& requested=eye.rig.views[i].fov;logf("native eye raster FOV eye=%u frame=%llu rendered=(%.5f %.5f %.5f %.5f) located=(%.5f %.5f %.5f %.5f) matrixProtected=%u; XR uses rendered FOV",i,c.frame,f.angleLeft,f.angleRight,f.angleUp,f.angleDown,requested.angleLeft,requested.angleRight,requested.angleUp,requested.angleDown,c.camera[0x3e3]);}
-   accepted=thief::publishStereoEye(std::move(eye))&&accepted;
-  }
-  if(thief::lostLegacy()&&!thief::cinemaGame())thief::finishWeaponFireView(s.frame,accepted&&!s.pairRig.cinema);
-  s.capturePolicy.observe({s.samples[0].captureKey,s.samples[1].captureKey},accepted&&graded);
-  if(accepted){
-   const auto& left=s.samples[0];const auto& right=s.samples[1];
-   const auto path=left.fsr?thief::EarlyColorPath::fsr:left.dlss?thief::EarlyColorPath::dlss:
-     left.beforeTemporal?thief::EarlyColorPath::spatial:thief::EarlyColorPath::taa;
-   static auto lastPath=thief::EarlyColorPath::unknown;
-   if(path!=lastPath){
-    logf("stereo render path=%s frame=%llu eyeSize=%llux%u graded=%d separateHistory=%d preTemporal=%d/%d",
-     left.fsr?"FSR2":left.dlss?"DLSS":left.beforeTemporal?"native spatial":"native TAA",left.frame,
-     left.captureKey.width,left.captureKey.height,graded,left.historyIdentity&&right.historyIdentity&&left.historyIdentity!=right.historyIdentity,left.beforeTemporal,right.beforeTemporal);
-    lastPath=path;
-   }
-  }
-  ++captureStats.pairs;reportCaptureStats();
-  static uint64_t pairs{};if(++pairs==1||pairs%300==0)logf("native stereo pair=%llu frame=%llu accepted=%d beforeTemporal=%d,%d history=%p,%p nativeGraded=%d; paired color with original depth/motion guides",pairs,s.frame,accepted,s.samples[0].beforeTemporal,s.samples[1].beforeTemporal,(void*)s.samples[0].historyIdentity,(void*)s.samples[1].historyIdentity,graded);
- }
+ // A parked pair is older than the current one and always publishes first.
+ if(s.parked.finished){publishPair(s,s.parked);if(s.parked.published)s.parked={};}
+ if(!s.parked.finished)publishPair(s,s);
 }
