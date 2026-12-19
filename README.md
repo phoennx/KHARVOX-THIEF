@@ -44,7 +44,7 @@ You need a legally obtained copy of **UNCHARTED: Legacy of Thieves Collection**.
 
 ## Controller bindings
 
-With the default layout, move with the **left stick** and turn with the **right stick**. Pull the weapon-hand trigger to fire. Grip across your torso for a sidearm (or at your weapon-side hip with **Sidearm on weapon-side hip**) or behind your weapon-side shoulder for a long gun. Repeat the same gesture to holster. With **Hold grip to keep weapon** enabled, the weapon stays in your hand only while you keep squeezing the grip and returns to its holster when you release it. **B** then reloads, **right stick up** jumps, **right stick down** crouches and **A** focuses. With **Manual reload** enabled, take ammo from the opposite shoulder and bring it to the weapon.
+With the default layout, move with the **left stick** and turn with the **right stick**. Pull the weapon-hand trigger to fire. Grip across your torso for a sidearm (or at your weapon-side hip with **Sidearm on weapon-side hip**) or behind your weapon-side shoulder for a long gun. Repeat the same gesture to holster. With **Hold grip to keep weapon** enabled, the weapon stays in your hand while you keep squeezing either grip and returns to its holster when you release both. The trigger only fires a weapon already in your hand. **B** then reloads, **right stick up** jumps, **right stick down** crouches and **A** focuses. With **Manual reload** enabled, take ammo from the opposite shoulder and bring it to the weapon.
 
 The attic toy pistol in *A Thief’s End* uses the game’s own reload. Release the trigger, then squeeze and release the grip on your weapon hand away from your shoulder.
 
