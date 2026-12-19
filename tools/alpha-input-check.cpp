@@ -17,6 +17,7 @@
 #include "grenade_control.hpp"
 #include "shoulder_grab.hpp"
 #include "left_hand_input.hpp"
+#include "hold_grip_layout.hpp"
 #include "piton_input.hpp"
 #include "rope_controls.hpp"
 #include "gameplay_context.hpp"
@@ -2050,5 +2051,43 @@ int main(int argc,char** argv){try{
  require(click.update(true,true,1,1,2,1)==-1&&!click.update(true,true,1,1,2,1),"profile change releases held click");
  click.update(true,true,0,1,2,1);click.update(true,true,1,1,2,1);
  require(click.update(true,true,1,1,2,2)==-1,"reanchoring releases click");
+ for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
+  // Hold-grip weapons: right stick up/down replace B (jump) and A (crouch);
+  // physical B reloads, A focuses, and turning keeps the horizontal axis.
+  HoldGripLayout layout;MotionMapper mapper;MotionMappingOptions options;auto raw=neutral(profile);uint64_t now=100;
+  HoldGripButtons buttons;
+  auto step=[&]{raw.tick=now+=16;auto s=raw;buttons=layout.apply(s,true);return mapper.update(s,InputRoute::Combat,options,now,true);};
+  step();
+  raw.hands[1].stick={0,.9f};auto m=step();
+  require((m.pad.wButtons&XINPUT_GAMEPAD_A)&&!m.nextWeapon&&!m.pad.sThumbRX&&!m.pad.sThumbRY,"stick up jumps instead of cycling weapons");
+  raw.hands[1].stick={0,.5f};m=step();
+  require(m.pad.wButtons&XINPUT_GAMEPAD_A,"jump holds through release hysteresis");
+  raw.hands[1].stick={.9f,0};m=step();
+  require(!(m.pad.wButtons&XINPUT_GAMEPAD_A)&&m.pad.sThumbRX>0,"turning releases jump and still turns");
+  raw.hands[1].stick={0,.9f};m=step();
+  require(!(m.pad.wButtons&XINPUT_GAMEPAD_A),"a turn sweeping upward never jumps");
+  raw.hands[1].stick={};step();raw.hands[1].stick={.1f,-.9f};m=step();
+  require((m.pad.wButtons&XINPUT_GAMEPAD_B)&&!m.focusDown,"stick down crouches instead of focus");
+  raw.hands[1].stick={};m=step();
+  require(!(m.pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)),"neutral stick releases jump and crouch");
+  raw.hands[1].upper=true;m=step();
+  require(buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"physical B reloads and no longer jumps");
+  raw.hands[1].upper=false;raw.hands[1].lower=true;m=step();
+  require(buttons.focus&&!buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_B),"physical A focuses and no longer crouches");
+  raw.hands[1].lower=false;raw.hands[0].upper=true;raw.hands[1].stick={0,.9f};m=step();
+  require(m.dpadLayer&&(m.pad.wButtons&XINPUT_GAMEPAD_DPAD_UP)&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"support D-pad layer keeps the raw stick");
+  raw.hands[0].upper=false;raw.hands[1].upper=true;
+  auto off=raw;require(!layout.apply(off,false).reload&&off.hands[1].upper&&off.hands[1].stick.y==.9f,"disabled layout leaves input untouched");
+  auto again=raw;require(!layout.apply(again,true).reload,"re-enabled layout needs B released first");
+ }
+ {
+  GripReleaseHolster release;
+  require(!release.update(true,true,100)&&!release.update(true,false,200),"held grip keeps the weapon; release waits briefly");
+  require(release.update(true,false,200+GripReleaseHolster::releaseMs),"sustained release holsters");
+  require(!release.update(true,false,1000),"one holster request per release");
+  require(!release.update(true,true,1010)&&!release.update(true,false,1020)&&release.update(true,false,1020+GripReleaseHolster::releaseMs),"a new release requests again");
+  require(!release.update(true,false,2000)&&!release.update(false,false,2010)&&!release.update(true,false,2020),"tracking or context gap is not a release");
+  require(!release.update(true,false,2020+GripReleaseHolster::releaseMs-1)&&release.update(true,false,2020+GripReleaseHolster::releaseMs),"release timing restarts after a gap");
+ }
  puts("Motion mapper and Circle menu ray/trigger checks passed. No hardware/runtime test.");return 0;
 }catch(const std::exception& e){fprintf(stderr,"Motion mapper FAILED: %s\n",e.what());return 1;}}
