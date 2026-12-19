@@ -9,7 +9,7 @@ std::mutex mutex;
 StereoRig rig;
 circlevr::stereo_seq::EyePairing pairing;
 StereoEye pending;
-std::shared_ptr<const StereoPair> latest;
+std::shared_ptr<const StereoPair> latest,previous;
 uint64_t pairSerial{};
 bool finiteView(const XrView& v){
  const auto& p=v.pose;const auto& q=p.orientation;const auto& f=v.fov;
@@ -18,7 +18,7 @@ bool finiteView(const XrView& v){
  float norm=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
  return norm>.99f&&norm<1.01f&&f.angleLeft<0&&f.angleRight>0&&f.angleDown<0&&f.angleUp>0&&f.angleLeft>-1.56f&&f.angleRight<1.56f&&f.angleDown>-1.56f&&f.angleUp<1.56f;
 }
-void resetPair(){pairing.leftNotStored();pending={};latest.reset();}
+void resetPair(){pairing.leftNotStored();pending={};latest.reset();previous.reset();}
 }
 void updateStereoRig(const XrView* views,const XrPosef& head,XrTime time,bool valid,float cinemaScreenWidth){
  const bool trackingUnavailable=!valid;
@@ -72,13 +72,18 @@ bool publishStereoEye(StereoEye eye){
  if(!historyCompatible)historyCompatible=!pending.historyReset&&!eye.historyReset&&pending.historyIdentity&&eye.historyIdentity&&pending.historyIdentity!=eye.historyIdentity;
  if(pending.beforeTemporal||eye.beforeTemporal)historyCompatible=pending.beforeTemporal&&eye.beforeTemporal&&!pending.historyIdentity&&!eye.historyIdentity&&!pending.historyReset&&!eye.historyReset;
  if(!pending.color||pending.color.Get()==eye.color.Get()||!historyCompatible||pending.rig.serial!=eye.rig.serial||pending.rig.epoch!=eye.rig.epoch||pending.renderFrame!=eye.renderFrame){pairing.rightNotStored();return reject();}
- auto pair=std::make_shared<StereoPair>();pair->eyes={std::move(pending),std::move(eye)};pair->serial=++pairSerial;pair->createdAt=GetTickCount64();latest=std::move(pair);return true;
+ auto pair=std::make_shared<StereoPair>();pair->eyes={std::move(pending),std::move(eye)};pair->serial=++pairSerial;pair->createdAt=GetTickCount64();previous=std::move(latest);latest=std::move(pair);return true;
 }
-std::shared_ptr<const StereoPair> completedStereoPair(){
+std::shared_ptr<const StereoPair> completedStereoPair(XrTime renderedBefore){
  std::lock_guard lock(mutex);
- if(!rig.valid||GetTickCount64()-rig.locatedAt>150||!latest||latest->eyes[0].rig.epoch!=rig.epoch||GetTickCount64()-latest->createdAt>150||GetTickCount64()-latest->eyes[0].rig.locatedAt>150)return {};
- for(auto& eye:latest->eyes){auto value=eye.fence->GetCompletedValue();if(value==UINT64_MAX||value<eye.readyValue)return {};}
- return latest;
+ if(!rig.valid||GetTickCount64()-rig.locatedAt>150)return {};
+ // A pair rendered for this display time (or later) waits for the next frame;
+ // the previous pair still serves this one.
+ const auto& pair=!renderedBefore||(latest&&latest->eyes[0].rig.displayTime<renderedBefore)?latest:previous;
+ if(!pair||pair->eyes[0].rig.epoch!=rig.epoch||GetTickCount64()-pair->createdAt>150||GetTickCount64()-pair->eyes[0].rig.locatedAt>150||
+    (renderedBefore&&pair->eyes[0].rig.displayTime>=renderedBefore))return {};
+ for(auto& eye:pair->eyes){auto value=eye.fence->GetCompletedValue();if(value==UINT64_MAX||value<eye.readyValue)return {};}
+ return pair;
 }
 void clearStereoBridge(){std::lock_guard lock(mutex);rig.valid=false;++rig.epoch;resetPair();}
 uint64_t stereoPairsProduced(){std::lock_guard lock(mutex);return pairSerial;}

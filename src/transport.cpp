@@ -23,6 +23,7 @@
 #include "render_probe.hpp"
 #include "stereo_bridge.hpp"
 #include "frame_generation.hpp"
+#include "display_pacing.hpp"
 #include "framegen/real_frame_submission.hpp"
 #include "xr_frame_policy.hpp"
 #include "xr_layer_compat.hpp"
@@ -473,6 +474,10 @@ void Transport::run() {
    auto located=xr.xrLocateViews(session,&locate,&viewState,2,&eyeCount,eyeViews);
    constexpr auto eyeMask=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
    thief::updateStereoRig(eyeViews,head.pose,fs.predictedDisplayTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(head.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
+   // Without FG the producer starts at most one pair per frame, after this pose;
+   // that pair is shown next frame (see completedStereoPair below).
+   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
+   thief::stereoProducerTick(nativeRealPacing&&trackingActive&&fs.shouldRender,double(pacingPeriod)/1e6);
    // XR calls remain on their owner thread. Re-locate while waiting rather
    // than freezing the producer's tracking for the whole image wait. Action
    // sync remains once per application frame, so button edges are not repeated.
@@ -504,7 +509,8 @@ void Transport::run() {
    const unsigned traceRoute=routeScene.loading?6:routeScene.kind==thief::NativeScene::Paused?5:routeScene.mainMenu?3:routeScene.puzzle?4:routeScene.kind==thief::NativeScene::Cutscene?2:routeScene.kind==thief::NativeScene::GameplayCandidate?1:0;
    sceneEvent.reason=traceRoute;sceneEvent.value={double(routeScene.generation),double(routeScene.controllerGeneration),double(routeScene.loadingPhase),routeScene.dt,double(routeScene.manager)};
    thief::cinemaTraceScene(traceRoute,sceneEvent);
-   auto pair=fs.shouldRender?thief::completedStereoPair():nullptr;
+   const XrTime renderedBefore=nativeRealPacing?fs.predictedDisplayTime:0;
+   auto pair=fs.shouldRender?thief::completedStereoPair(renderedBefore):nullptr;
    stall.phase("framegen-select");
    bool wantsCinema=!thief::stereoScene(routeScene)||!nativeStereoPresentationRequested();
    pair=frameGenerator->select(pair,!wantsCinema&&trackingActive&&fs.shouldRender,pacingPeriod);
@@ -518,7 +524,6 @@ void Transport::run() {
    LARGE_INTEGER displayQpc{};
    const bool mappedDeadline=displayToQpc&&XR_SUCCEEDED(displayToQpc(instance,fs.predictedDisplayTime,&displayQpc));
    const double displayMs=mappedDeadline?thief::performanceMs(displayQpc.QuadPart):0;
-   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
    // Built-in FG uses the same display deadline, but NEVER the real-image
    // repeat fallback. Expiry does not acknowledge a generated image or its
    // pinned endpoint: select offers that exact output again next XR frame.
@@ -542,7 +547,7 @@ void Transport::run() {
      thief::CinemaEvent e;e.kind=thief::CinemaEventKind::WaitInvalidated;e.epoch=waitingRig.epoch;e.related=awaitedEpoch;e.reason=!waitingRig.valid?1:waitingRig.epoch!=awaitedEpoch?2:3;e.value[0]=double(GetTickCount64()-freshWaitStart);thief::cinemaTrace(e);
      pair.reset();break;
     }
-    pair=frameGenerator->select(thief::completedStereoPair(),true,pacingPeriod);
+    pair=frameGenerator->select(thief::completedStereoPair(renderedBefore),true,pacingPeriod);
    }
    // Refresh the route after waiting: pause/quality changes can happen while
    // the producer is busy. A retired pair must not keep the cinema path closed.
