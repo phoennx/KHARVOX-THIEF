@@ -123,6 +123,8 @@ sealed class Launcher : Window {
             "Use grips to hold ledges. Reach to traverse, push down to climb up and release both grips to drop. Also enables arm jumps, bar swings, rope pulls, swimming and motion steering in Full VR.");
         ChoiceField(movement,"crouch_mode","Crouch button",new[]{new Choice("hold","Hold"),new Choice("toggle","Toggle")},
             "Hold to crouch or press once to toggle.");
+        Bool(movement,"physical_crouch","Physical crouch",
+            "Crouch when you lower your head. Turn off to bend down without crouching; the crouch button still works.");
         ChoiceField(movement,"movement_direction","Movement direction",new[]{new Choice("head","Head direction"),new Choice("offhand","Offhand direction")},
             "Move forward where you look or where your offhand points.");
         ChoiceField(movement,"turn_mode","Turning mode",new[]{new Choice("snap","Snap Turn"),new Choice("smooth","Smooth Turn")},

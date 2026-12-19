@@ -416,6 +416,8 @@ int main(){try{
   }
   const auto physical=crouchViewHeight(reference*scale,-.4f*scale,.4f*scale,false,false,.2f*scale,scale);
   require(std::abs(physical.height-(reference-.4f)*scale)<.00001f,"physical crouch still lowers camera with body by40cm, not twice or only5cm");
+  const auto bend=crouchViewHeight(reference*scale,-.4f*scale,0,false,false,.2f*scale,scale,freeHeadDropMetres);
+  require(std::abs(bend.height-std::max(.2f,reference-.4f)*scale)<.00001f,"without physical crouch a standing camera follows the lowered head");
  }
  FreeCrouchIntent p;
  require(!p.update(true,false,false,.10f,1000),"standing jitter ignored");
