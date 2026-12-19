@@ -176,7 +176,7 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 - Stereo-vs-mono profile: the top engine functions (`u4.exe+0x19143d0`, `+0x1911db0`, `+0x19b91d0`, `+0x1912140`) cost ~4× per stereo pair. That is per-view draw recording (2 eyes × wider VR FOV), so it is view-dependent.
 - On the GPU, eye 2 already skips one ~0.6 ms batch.
 
-**Kept** — `features/deferred-eye-retire` (in `all-features`):
+**Measured gain, branch deleted (2026-12-19)** — `features/deferred-eye-retire` (last commit `38472bf`, `all-features` merge `4e86c20`). The owner removed every branch except `main`. Restore with `git branch features/deferred-eye-retire 38472bf` while the commit is still reachable, or reimplement it from this description:
 - The render thread no longer waits on the CPU for the 2nd eye's GPU completion. The pair publishes only after both complete fences; the XR thread polls publication, only after an async retire (never in Lost Legacy).
 - FG on: render work per pair 18.0 → 13.6 ms, discarded XR frames 2.8 → 0.2 per 5 s, output p99 19.5 → 14.6 ms. FG off: 53.4 → 58.1 pairs/s.
 
