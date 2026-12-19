@@ -504,6 +504,7 @@ void Transport::run() {
    const unsigned traceRoute=routeScene.loading?6:routeScene.kind==thief::NativeScene::Paused?5:routeScene.mainMenu?3:routeScene.puzzle?4:routeScene.kind==thief::NativeScene::Cutscene?2:routeScene.kind==thief::NativeScene::GameplayCandidate?1:0;
    sceneEvent.reason=traceRoute;sceneEvent.value={double(routeScene.generation),double(routeScene.controllerGeneration),double(routeScene.loadingPhase),routeScene.dt,double(routeScene.manager)};
    thief::cinemaTraceScene(traceRoute,sceneEvent);
+   if(fs.shouldRender)pollNativeColorCapture(false);
    auto pair=fs.shouldRender?thief::completedStereoPair():nullptr;
    stall.phase("framegen-select");
    bool wantsCinema=!thief::stereoScene(routeScene)||!nativeStereoPresentationRequested();
@@ -542,6 +543,7 @@ void Transport::run() {
      thief::CinemaEvent e;e.kind=thief::CinemaEventKind::WaitInvalidated;e.epoch=waitingRig.epoch;e.related=awaitedEpoch;e.reason=!waitingRig.valid?1:waitingRig.epoch!=awaitedEpoch?2:3;e.value[0]=double(GetTickCount64()-freshWaitStart);thief::cinemaTrace(e);
      pair.reset();break;
     }
+    pollNativeColorCapture(false);
     pair=frameGenerator->select(thief::completedStereoPair(),true,pacingPeriod);
    }
    // Refresh the route after waiting: pause/quality changes can happen while
