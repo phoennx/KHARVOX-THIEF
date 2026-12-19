@@ -144,6 +144,8 @@ sealed class Launcher : Window {
             "Shows the game’s on-screen indicators.");
         Bool(input,"gun_laser","Gun Laser",
             "On by default. In Full VR, shows the weapon laser when you grip the weapon with both hands. In 3D Cinema Game, the laser is always enabled.");
+        Bool(input,"one_hand_laser","One-handed laser",
+            "In Full VR, also shows the Gun Laser while you hold the weapon with one hand.");
         Bool(input,"virtual_gunstock","Virtual gunstock",
             "Steadies a two-handed long gun held near your shoulder.");
         Bool(input,"manual_reload","Manual reload",
