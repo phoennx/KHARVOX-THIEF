@@ -71,6 +71,8 @@ static class LaunchSettings {
   if(!(s["cinema_room"] is bool))throw new InvalidDataException("Invalid setting: cinema_room");
   if(!s.ContainsKey("manual_climbing"))s["manual_climbing"]=false;
   if(!(s["manual_climbing"] is bool))throw new InvalidDataException("Invalid setting: manual_climbing");
+  if(!s.ContainsKey("same_side_sidearm"))s["same_side_sidearm"]=false;
+  if(!(s["same_side_sidearm"] is bool))throw new InvalidDataException("Invalid setting: same_side_sidearm");
   if(!s.ContainsKey("physical_crouch"))s["physical_crouch"]=true;
   if(!(s["physical_crouch"] is bool))throw new InvalidDataException("Invalid setting: physical_crouch");
   if(!s.ContainsKey("hold_grip_weapons"))s["hold_grip_weapons"]=false;
@@ -92,7 +94,7 @@ static class LaunchSettings {
  public static Dictionary<string,object> Effective(Dictionary<string,object> saved){
   var s=new Dictionary<string,object>(saved);
   if((string)s["game_mode"]=="cinema_game"){
-   foreach(string k in new[]{"manual_climbing","first_person","roomscale","block_mouse","controller_tracking","controller_aim","arm_ik","stable_upper_body","physical_melee","direct_walking","menu_pointer","virtual_gunstock","manual_reload","hold_grip_weapons","fast_weapon_switch","forced_cover_camera"})s[k]=false;
+   foreach(string k in new[]{"manual_climbing","first_person","roomscale","block_mouse","controller_tracking","controller_aim","arm_ik","stable_upper_body","physical_melee","direct_walking","menu_pointer","virtual_gunstock","manual_reload","same_side_sidearm","hold_grip_weapons","fast_weapon_switch","forced_cover_camera"})s[k]=false;
    foreach(string k in new[]{"stereoscopic_cinema","game_hud","gun_laser","forced_cover","original_gun_accuracy","temporal_aa"})s[k]=true;
    s["body_visibility"]="full_body";s["world_scale"]=1.0;
   }else s["cinema_room"]=false;
@@ -202,7 +204,7 @@ sealed class LauncherEngine {
  }
  public Dictionary<string,string> EnvironmentFor(Dictionary<string,object> s,string settingsFile){
   var env=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-  foreach(string map in new[]{"first_person:FIRST_PERSON","direct_walking:DIRECT_WALKING","roomscale:ROOMSCALE","block_mouse:BLOCK_MOUSE","menu_pointer:MENU_POINTER","game_hud:HUD","gun_laser:LASER_SIGHT","controller_aim:CONTROLLER_AIM","controller_tracking:CONTROLLER_TRACKING","arm_ik:ARM_IK","stable_upper_body:STABLE_UPPER_BODY","virtual_gunstock:VIRTUAL_GUNSTOCK","manual_reload:MANUAL_RELOAD","physical_crouch:PHYSICAL_CROUCH","hold_grip_weapons:HOLD_GRIP_WEAPONS","fast_weapon_switch:FAST_WEAPON_SWITCH","original_gun_accuracy:ORIGINAL_GUN_ACCURACY","cheat_god_mode:CHEAT_GOD","cheat_infinite_ammo:CHEAT_AMMO","cheat_no_reload:CHEAT_NO_RELOAD","cheat_stealth_mode:CHEAT_STEALTH","forced_cover_camera:FORCED_COVER_CAMERA","forced_cover:FORCED_COVER","physical_melee:PHYSICAL_MELEE","performance_overlay:PERFORMANCE_OVERLAY","debug_hotkeys:DEBUG_HOTKEYS","desktop_mirror:DESKTOP_MIRROR","frame_generation:FRAME_GENERATION","stereoscopic_cinema:STEREOSCOPIC_CINEMA","direct_eye_rendering:DIRECT_EYE_RENDERING"}){
+  foreach(string map in new[]{"first_person:FIRST_PERSON","direct_walking:DIRECT_WALKING","roomscale:ROOMSCALE","block_mouse:BLOCK_MOUSE","menu_pointer:MENU_POINTER","game_hud:HUD","gun_laser:LASER_SIGHT","controller_aim:CONTROLLER_AIM","controller_tracking:CONTROLLER_TRACKING","arm_ik:ARM_IK","stable_upper_body:STABLE_UPPER_BODY","virtual_gunstock:VIRTUAL_GUNSTOCK","manual_reload:MANUAL_RELOAD","same_side_sidearm:SAME_SIDE_SIDEARM","physical_crouch:PHYSICAL_CROUCH","hold_grip_weapons:HOLD_GRIP_WEAPONS","fast_weapon_switch:FAST_WEAPON_SWITCH","original_gun_accuracy:ORIGINAL_GUN_ACCURACY","cheat_god_mode:CHEAT_GOD","cheat_infinite_ammo:CHEAT_AMMO","cheat_no_reload:CHEAT_NO_RELOAD","cheat_stealth_mode:CHEAT_STEALTH","forced_cover_camera:FORCED_COVER_CAMERA","forced_cover:FORCED_COVER","physical_melee:PHYSICAL_MELEE","performance_overlay:PERFORMANCE_OVERLAY","debug_hotkeys:DEBUG_HOTKEYS","desktop_mirror:DESKTOP_MIRROR","frame_generation:FRAME_GENERATION","stereoscopic_cinema:STEREOSCOPIC_CINEMA","direct_eye_rendering:DIRECT_EYE_RENDERING"}){
    string[] m=map.Split(':');env["THIEF_"+m[1]]=(bool)s[m[0]]?"1":"0";
   }
   foreach(string map in new[]{"snap_angle:SNAP_ANGLE","smooth_speed:SMOOTH_SPEED","eye_height:EYE_HEIGHT_METRES","eye_forward:EYE_FORWARD","world_scale:WORLD_SCALE","screen_distance:SCREEN_DISTANCE","screen_width:SCREEN_WIDTH","left_grip_button:LEFT_GRIP_BUTTON","right_grip_button:RIGHT_GRIP_BUTTON","stick_deadzone:STICK_DEADZONE","grip_threshold:GRIP_THRESHOLD","index_grip_force:INDEX_GRIP_FORCE","near_clip_metres:VR_NEAR_METRES","hand_pitch_degrees:HAND_PITCH_DOWN","direct_walk_speed:DIRECT_WALK_SPEED","render_scale:RENDER_SCALE","avatar_eye_height:AVATAR_EYE_HEIGHT","avatar_eye_forward:AVATAR_EYE_FORWARD"}){

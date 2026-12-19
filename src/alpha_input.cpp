@@ -790,7 +790,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool shoulderContext=route==InputRoute::Combat&&!groundRope&&!nativeHands&&shoulderGrabContext(actor.state);
   const bool weaponGestures=shoulderContext&&nativeWeaponDrawReady&&shoulderHolsterReady;
   const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(actor,firstPersonRecenterSerial()),
-   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true);
+   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm);
   if(weaponGestures&&shoulder.consumed[1]){
    mapper.consumeGripInteraction();
    if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
@@ -984,7 +984,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  if(wheelActionHeld)xr.wButtons|=XINPUT_GAMEPAD_X;
  if(wheel){xr.sThumbLY=0;xr.wButtons&=~XINPUT_GAMEPAD_RIGHT_THUMB;}
  const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(player,firstPersonRecenterSerial()),
-  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true);
+  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm);
  if(shoulder.consumed[1]){
   mapper.consumeGripInteraction();
   if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
