@@ -180,7 +180,9 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 - The render thread no longer waits on the CPU for the 2nd eye's GPU completion. The pair publishes only after both complete fences; the XR thread polls publication, only after an async retire (never in Lost Legacy).
 - FG on: render work per pair 18.0 → 13.6 ms, discarded XR frames 2.8 → 0.2 per 5 s, output p99 19.5 → 14.6 ms. FG off: 53.4 → 58.1 pairs/s. 2026-12-19, FG off, cliff-path save: 65.4 → 70.5 pairs/s (eye-2 GPU wait 7.1 → 1.9 ms).
 
-**Even cadence** — `features/even-cadence` (2026-12-19, in `all-features`): without FG, ~70 pairs/s at 90 Hz shows each image for 1 or 2 refreshes irregularly (XR fresh spacing p50/p95 13.9/18.7 ms), which feels jerky. Below 90% of refresh for 2 s, the render thread starts one pair every 2nd XR frame (`paceHalfRate`) and the XR thread shows each fresh pair twice. Measured: exactly 45.0 pairs/s, spacing p50/p95/p99 22.2/23.8/24.8 ms, no missed frames. Returns to full rate after 1 s outside gameplay or 3 s with producer cost < 60% of a refresh. `THIEF_HALF_RATE=0/1` disables/forces it. FG path unaffected (checked: 45 real, 90 output, 0 discards). Comfort in the headset not yet confirmed by the owner.
+**Pair overlap** — `features/pair-overlap` (2026-12-19, built on `deferred-eye-retire`, in `all-features`): a verified pair whose only running GPU work is its last eye is moved to `State::parked`; the next pair records its first eye at once and calls `retireParkedNativeStereoPair()` (GPU wait + publication) just before its second eye, so the same eye is never in flight twice. Cross-queue native submissions `Wait` on the parked eye. FG off, cliff-path save, 2 runs each: 70.5/70.8 → 79.3/79.2 pairs/s, XR spacing p95 18.3 → 16.3 ms, GPU now ~100 % (GPU-bound: ~5.7 ms per eye at DLSS Quality, 2496×2688). FG on: unchanged (45 real, 90 output, 0 discards). Not yet confirmed in the headset.
+
+**Rejected by the owner (2026-12-19): half-rate "even cadence"** — locking to one pair every 2nd refresh without FG (45 Hz at 90) measured perfectly regular (22.2 ms), but the owner does not want that behavior. Branch deleted; do not reintroduce it.
 
 **Tried and rejected (no measurable gain, do not redo without a new idea):**
 - Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
@@ -189,8 +191,7 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 - Sharing CPU work between the eyes (culling/draw recording): judged unrealistic, it would mean rewriting the engine's visibility path.
 
 **Open ideas:**
-- Keep 2 frames in flight without FG (the next pair still waits ~2 ms on the previous eye's GPU); needs a double-buffered capture state.
-- With even cadence, Virtual Desktop at 120 Hz gives a locked 60 when the producer makes > 60 pairs/s (70 measured on the cliff path): to be tried by the owner.
+- Now GPU-bound without FG: reaching 90 needs ~11.1 ms of GPU per pair (now ~12.6). Lower GPU cost per eye (DLSS Balanced instead of Quality, render scale) is the remaining lever; not measured yet.
 - In the battle save the game makes only 42–44 real pairs/s, below the 45 FG cap, so FG misses (10–18 discards per 5 s). Suggested to the owner: 80 Hz in Virtual Desktop (cap 40); result not yet measured.
 
 ## Code Style
