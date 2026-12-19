@@ -184,6 +184,8 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 
 **Rejected by the owner (2026-12-19): half-rate "even cadence"** — locking to one pair every 2nd refresh without FG (45 Hz at 90) measured perfectly regular (22.2 ms), but the owner does not want that behavior. Branch deleted; do not reintroduce it.
 
+**Display-paced producer** — `features/display-paced-producer` (2026-12-19, in `all-features`): owner's video at 72 Hz, FG off, showed the NPC juddering while the game made 102 pairs/s for 72 shown; surplus pairs were dropped at irregular points, so motion advanced in uneven steps. Without FG the XR thread now ticks `stereoProducerTick()` right after each frame's pose; the render thread (`paceStereoProducer()`) starts at most one pair per tick, and `completedStereoPair(renderedBefore)` shows a pair only on a frame after the one it was rendered for (`previous` serves the current frame). A producer slower than the refresh never waits; the wait is bounded (2 periods, 100 ms heartbeat). Not the rejected half-rate lock: it runs at the full refresh when the GPU can. Built and merged, not yet measured: the headset was not connected.
+
 **Tried and rejected (no measurable gain, do not redo without a new idea):**
 - Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
 - `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
