@@ -186,6 +186,8 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 
 **Display-paced producer** — `features/display-paced-producer` (2026-12-19, in `all-features`): owner's video at 72 Hz, FG off, showed the NPC juddering while the game made 102 pairs/s for 72 shown; surplus pairs were dropped at irregular points, so motion advanced in uneven steps. Without FG the XR thread now ticks `stereoProducerTick()` right after each frame's pose; the render thread (`paceStereoProducer()`) starts at most one pair per tick, and `completedStereoPair(renderedBefore)` shows a pair only on a frame after the one it was rendered for (`previous` serves the current frame). A producer slower than the refresh never waits; the wait is bounded (2 periods, 100 ms heartbeat). Not the rejected half-rate lock: it runs at the full refresh when the GPU can. Measured at 72 Hz FG off: 71.9 pairs/s (13.9 ms interval), 0 discards, XR spacing p50/p95 13.9/16.2 ms. Owner confirmed in the headset that the NPC judder is gone.
 
+**Combined branch** — `features/native-stereo-pacing` (2026-12-19, in `all-features`): `pair-overlap` (which already contains `deferred-eye-retire`) plus `display-paced-producer`, with the `transport.cpp` conflict resolved as in `all-features`. Use it for an upstream PR: `display-paced-producer` was only measured on top of the other two. The three original branches are kept for history.
+
 **Tried and rejected (no measurable gain, do not redo without a new idea):**
 - Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
 - `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
