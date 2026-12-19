@@ -103,7 +103,7 @@ void installFastWeaponSwitch(){
    logf("ALPHA fast weapon switch refused: native contract mismatch; ordinary selection retained");return;
   }
   auto* hook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(image()+gameRva(0x1017b7a,0x10a2d1a)),validatedSwitch));
-  ready=bool(*hook);logf("ALPHA fast weapon switch installed=%d; right-stick-up only, checked native immediate attachment",bool(ready));
+  ready=bool(*hook);logf("ALPHA fast weapon switch installed=%d; stick and shoulder/hip draws, checked native immediate attachment",bool(ready));
  });
 }
 }

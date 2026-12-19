@@ -317,7 +317,7 @@ bool requestWeaponChoice(uintptr_t input,int target){
  if(!player.player||!request.owner.matches(player.handle,player.generation)||input!=player.player+0x3740)return false;
  // Fast stick requests are delivered once by the owned simulation update.
  // Never also feed the same press into the ordinary animation action query.
- if((!request.shoulder||request.target==1||selectedWeaponSlot(player)==1)&&fastWeaponSwitchEligible(player))return false;
+ if(fastWeaponSwitchEligible(player))return false;
  const int current=selectedWeaponSlot(player);
  const auto loadout=controllerWeaponStartup(player);
  {std::lock_guard lock(weaponCycleMutex);if(weaponCycle.owner!=request.owner||weaponCycle.target!=request.target||weaponCycle.tick!=request.tick||!weaponCycle.pending)return false;
@@ -1193,7 +1193,7 @@ bool processControllerWeaponChoice(const NativePlayerSample& p){
  WeaponCycleRequest request;{std::lock_guard lock(weaponCycleMutex);request=weaponCycle;}
  if(!request.pending||!request.owner.matches(p.handle,p.generation))return false;
  const bool holster=request.delivery.holstering();
- const bool fast=!holster&&(!request.shoulder||request.target==1||selectedWeaponSlot(p)==1)&&fastWeaponSwitchEligible(p);
+ const bool fast=!holster&&fastWeaponSwitchEligible(p);
  if(holster?!shoulderHolsterReady:(!nativeWeaponDrawReady||(!lostLegacy()&&!fast&&!freeCoverCrouchOwned(p))))return false;
  // Holstering is delivered by the owned controller update in standing,
  // aiming, cover and crouch alike. Never carry it into contact traversal.
