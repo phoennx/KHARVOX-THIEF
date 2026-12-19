@@ -148,6 +148,8 @@ sealed class Launcher : Window {
             "Steadies a two-handed long gun held near your shoulder.");
         Bool(input,"manual_reload","Manual reload",
             "Take ammo from your offhand shoulder and insert it into the weapon.");
+        Bool(input,"same_side_sidearm","Sidearm on weapon-side hip",
+            "Draw the sidearm from the hip on your weapon-hand side instead of across your torso.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
             "Speeds up stick-based weapon changes in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
@@ -230,7 +232,7 @@ sealed class Launcher : Window {
             diagrams.Children.Add(image);
         }
         Heading(notes,"Quick controls");
-        var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Grip across your torso for the sidearm or behind your shoulder for a long gun. Repeat to stow. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button. For the attic toy pistol, release the trigger, then squeeze and release the weapon-hand grip away from your shoulder.",14,Brushes.White);
+        var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Grip across your torso (or at your weapon-side hip with Sidearm on weapon-side hip) for the sidearm or behind your shoulder for a long gun. Repeat to stow. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button. For the attic toy pistol, release the trigger, then squeeze and release the weapon-hand grip away from your shoulder.",14,Brushes.White);
         basics.Margin=new Thickness(0,0,0,7);notes.Children.Add(basics);
         var leftHand=Text("In Left Hand Mode, reach to the right hip or behind the left shoulder. With Keep standard sticks, move with the left stick and turn with the right. The other left-hand layouts swap those sticks. Vehicles, mounted guns and lockpicking keep their usual controls.",14,Brushes.White);
         leftHand.Margin=new Thickness(0,0,0,16);notes.Children.Add(leftHand);

@@ -243,6 +243,9 @@ int main(int argc,char** argv){try{
    raw.hands[1].squeeze=raw.hands[1].squeezeForce=1;
    require(reach().pressed==1,"right shoulder supplies ammunition");
    require(!nearTrackingShoulder(raw.head,{-.22f,-.12f,-.08f},0,true,true),"cheek cannot holster");
+   require(nearWeaponSideHolster(raw.head,{-.2f,-.5f,-.13f},false)&&!nearWeaponSideHolster(raw.head,{.2f,-.5f,0},false),"default sidearm is a cross-draw");
+   require(nearWeaponSideHolster(raw.head,{.2f,-.5f,0},false,true)&&nearWeaponSideHolster(raw.head,{-.2f,-.5f,0},true,true),"same-side hip mirrors with the weapon hand");
+   require(!nearWeaponSideHolster(raw.head,{.2f,-.5f,-.35f},false,true),"same-side hip does not reach far in front");
    ControllerPromptContext hints{InputRoute::Combat,{profile,profile},true};
    hints.swappedSticks=true;hints.swappedFaces=layout==Layout::Full;
    hints=unpackControllerPromptContext(packControllerPromptContext(hints,101),102);
