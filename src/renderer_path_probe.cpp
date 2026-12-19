@@ -8,6 +8,7 @@
 #include "grenade_arc_buffers.hpp"
 #include "native_dlss.hpp"
 #include "frame_generation.hpp"
+#include "display_pacing.hpp"
 #include "exception_probe.hpp"
 #include "camera_hook.hpp"
 #include "particle_eye_views.hpp"
@@ -565,7 +566,7 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  auto scene=thief::observeScene();
  thief::StallScope stall(thief::StallLane::Render,"prepare-and-pace",thief::stereoScene(scene),true);
  bool run=(continuousMode?stereoEnabled.load():(requested.load()&&!used.load()))&&mgr==base+thief::gameRva(0x62cc330,0x64778a0)&&thief::stereoScene(scene);
-  if(run&&continuousMode)thief::paceFrameGeneration();
+  if(run&&continuousMode){thief::paceFrameGeneration();thief::paceStereoProducer();}
   auto rig=run?thief::stereoRig():thief::StereoRig{};
  run=run&&thief::stereoRigMatches(rig,scene)&&GetTickCount64()-rig.locatedAt<150;
  trace.event.epoch=rig.epoch;trace.event.object=scene.controller;trace.event.related=scene.controllerHandle;trace.event.flags=unsigned(run)|(unsigned(rig.cinema)<<5);
