@@ -157,7 +157,7 @@ sealed class Launcher : Window {
         Bool(input,"hold_grip_weapons","Hold grip to keep weapon",
             "A weapon stays in your hand only while you hold its grip. Release to holster. B reloads, right stick up jumps, right stick down crouches and A focuses.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
-            "Speeds up stick-based weapon changes in A Thief’s End.");
+            "Speeds up stick weapon changes and shoulder or hip draws in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
             "Uses the original game’s weapon spread.");
         var cheats=Page("Cheats",nav,pageHost,helpGroups);
