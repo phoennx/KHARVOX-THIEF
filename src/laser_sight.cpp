@@ -444,9 +444,10 @@ void beginLaserSightEye(uintptr_t params,uint64_t frame,uintptr_t camera,unsigne
  const auto weapon=activeControllerWeapon(p);uint32_t generation{};
  if(!weapon||!(cinemaGame()?controllerWeaponHandAttached(p,weapon):controllerWeaponPrimaryAttached(p,weapon))||!readField(weapon+0xbc,generation))return;
  if(!rayReady||!ray.weapon.matches(controllerWeaponIdentity(p,weapon),generation))ray={};
- // Visibility alone follows the solved support grip. Keep the existing
- // muzzle/collision query intact for native one-handed aiming and shooting.
- if(!cinemaGame()&&!twoHandSupportHeld(p,hands::latest()))ray={};
+ // Visibility alone follows the solved support grip, unless the one-handed
+ // laser is on. Keep the existing muzzle/collision query intact for native
+ // one-handed aiming and shooting.
+ if(!cinemaGame()&&!alphaSettings().oneHandLaser&&!twoHandSupportHeld(p,hands::latest()))ray={};
  if(!wantMuzzle&&!scopeWanted&&!ray.valid)return;
  // A scoped/culled native weapon can have no mesh upload. Cinema still has
  // the current native target; show only its depth-tested point in that case.

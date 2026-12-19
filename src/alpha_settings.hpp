@@ -23,6 +23,7 @@ struct AlphaSettings {
  bool offhandMovement{},gestureTraversal{};
  bool virtualGunstock{};
  bool manualReload{};
+ bool oneHandLaser{};
  bool sameSideSidearm{};
  bool holdGripWeapons{};
  bool fastWeaponSwitch{true};
@@ -58,6 +59,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  char layout[24]{};GetEnvironmentVariableA("THIEF_LEFT_HAND_MODE",layout,sizeof(layout));
  s.leftLayout=leftLayoutForGame(gameBinary(),!cinemaGame()&&s.firstPerson&&s.controllers&&!alphaFlatTestEnabled(),layout);
  s.manualReload=alphaFlag("THIEF_MANUAL_RELOAD",false);
+ s.oneHandLaser=alphaFlag("THIEF_ONE_HAND_LASER",false);
  s.sameSideSidearm=alphaFlag("THIEF_SAME_SIDE_SIDEARM",false);
  s.holdGripWeapons=alphaFlag("THIEF_HOLD_GRIP_WEAPONS",false);
  s.fastWeaponSwitch=alphaFlag("THIEF_FAST_WEAPON_SWITCH",true);
