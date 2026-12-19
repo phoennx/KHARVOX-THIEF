@@ -27,6 +27,7 @@ struct AlphaSettings {
  bool originalGunAccuracy{};
  bool forcedCover{};
  bool crouchToggle{};
+ bool physicalCrouch{true};
  bool forcedCoverCamera{true};
  bool stereoscopicCinema{true};
  bool cinemaRoom{};
@@ -59,6 +60,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  s.originalGunAccuracy=alphaFlag("THIEF_ORIGINAL_GUN_ACCURACY",false);
  s.forcedCover=alphaFlag("THIEF_FORCED_COVER",false);
  s.crouchToggle=alphaFlag("THIEF_CROUCH_TOGGLE",false);
+ s.physicalCrouch=alphaFlag("THIEF_PHYSICAL_CROUCH",true);
  s.forcedCoverCamera=alphaFlag("THIEF_FORCED_COVER_CAMERA",true);
  s.stereoscopicCinema=alphaFlag("THIEF_STEREOSCOPIC_CINEMA",true);
  s.cinemaRoom=cinemaGame()&&alphaFlag("THIEF_3D_ROOM",true);

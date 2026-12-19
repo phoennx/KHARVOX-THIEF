@@ -309,7 +309,7 @@ void freeCoverControls(const NativePlayerSample& p,const hands::Snapshot& s,XINP
   // deliberate request to stand. Different actors/traversal still clear it.
   const bool wasEvading=intent.evade;
   const bool fullStick=FreeCrouchIntent::fullEvadeStick(pad.sThumbLX,pad.sThumbLY);
-  want=intent.update(manualControls,held,jump,drop,now,alphaSettings().crouchToggle,buttonValid,blocked,
+  want=intent.update(manualControls,held,jump,alphaSettings().physicalCrouch?drop:0.f,now,alphaSettings().crouchToggle,buttonValid,blocked,
    groundState&&hook!=NativeHookCarry::Active&&(!recoveryKnown||recoveryAllowed),fullStick);
   evade=intent.evade;
   if(evade&&!wasEvading&&mappedHeld)logf("ALPHA directional evade: right A forwarded as native B, stick=(%d %d) state=%s",int(pad.sThumbLX),int(pad.sThumbLY),p.state);

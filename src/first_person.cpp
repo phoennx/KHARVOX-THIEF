@@ -1131,7 +1131,7 @@ bool applyFirstPersonCamera(const NativePlayerSample& player,const SceneSample& 
   const bool ceilingBlocked=freeCoverCrouchBlocked(player);
   nativeDepth=rig.ceilingEye.update(ceilingBlocked,crouchState,nativeDepth);
   const auto crouchHeight=crouchViewHeight(characterHeight,rawPhysicalY*s.scale,nativeDepth,
-   !freeCrouch||freeCoverButtonCrouch(player),ceilingBlocked,.25f*s.scale,s.scale);
+   !freeCrouch||freeCoverButtonCrouch(player),ceilingBlocked,.25f*s.scale,s.scale,s.physicalCrouch?.05f:freeHeadDropMetres);
   float height=crouchHeight.height;
   physicalYContribution=crouchHeight.physical;
   crouchCarrier=freeCrouch;crouchBase=crouchHeight.base;
@@ -1740,7 +1740,7 @@ CrouchEyeAdjustment firstPersonCrouchTargets(const NativePlayerSample& p,float d
  const float physical=std::clamp(rig.head.position.y-rig.headZero.y,-1.4f,.8f)*s.scale;
  depth=crouchViewDepthLocked(p,depth);
  auto ceiling=rig.ceilingEye;depth=ceiling.update(blocked,true,depth);
- const auto view=crouchViewHeight(reference,physical,depth,button,blocked,.25f*s.scale,s.scale);
+ const auto view=crouchViewHeight(reference,physical,depth,button,blocked,.25f*s.scale,s.scale,s.physicalCrouch?.05f:freeHeadDropMetres);
  const float height=view.height;
  result.depth=depth;result.baseHeight=view.base;result.physicalY=view.physical;
  const float wanted=p.root[1]+rig.coverCarrier.floor.y+height+neckClearanceMetres*s.scale+rig.coverShift.y+rig.actionView.correction.y;

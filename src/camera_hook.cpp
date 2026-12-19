@@ -146,7 +146,7 @@ void commitCamera(safetyhook::Context& ctx){
   game=circlevr::Quat::fromAxisAngle({0,1,0},angle*locomotion::radians);
   const float depth=crouching?.65f:0.f;
   const auto posture=thief::crouchViewHeight(settings.avatarEyeHeight,(head.position.y-origin.position.y)*settings.scale,depth,
-   crouching&&thief::freeCoverButtonCrouch(actor),crouching&&thief::freeCoverCrouchBlocked(actor),.25f*settings.scale,settings.scale);
+   crouching&&thief::freeCoverButtonCrouch(actor),crouching&&thief::freeCoverCrouchBlocked(actor),.25f*settings.scale,settings.scale,settings.physicalCrouch?.05f:thief::freeHeadDropMetres);
   auto offset=circlevr::rotate(game,{0,groundPosture?posture.height:settings.avatarEyeHeight,settings.avatarEyeForward});
   values[0]=actor.root[0]+offset.x;values[1]=actor.root[1]+offset.y+thief::recenterLiftMetres*settings.scale;values[2]=actor.root[2]+offset.z;
  }

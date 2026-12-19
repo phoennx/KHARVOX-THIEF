@@ -113,16 +113,18 @@ struct CrouchCeilingEye {
 struct CrouchViewHeight {float height{},base{},physical{};};
 // Extra camera travel relative to the current body posture, in physical metres.
 // Raw HMD height still feeds crouch intent; never clamp the tracking sample.
-inline float boundedHeadHeightOffset(float offset,float scale=1.f){
- return std::clamp(offset,-.05f*scale,.15f*scale);
+// Without physical crouch the standing camera follows a lowered head instead.
+constexpr float freeHeadDropMetres=.7f;
+inline float boundedHeadHeightOffset(float offset,float scale=1.f,float drop=.05f){
+ return std::clamp(offset,-drop*scale,.15f*scale);
 }
-inline CrouchViewHeight crouchViewHeight(float reference,float physical,float depth,bool button,bool blocked,float minimum,float scale=1.f){
+inline CrouchViewHeight crouchViewHeight(float reference,float physical,float depth,bool button,bool blocked,float minimum,float scale=1.f,float drop=.05f){
  const float nativeDepth=button||blocked?depth:0.f;
  // Even physical crouching has a lowered body. Bound the remaining head
  // displacement around THAT posture, not around the standing calibration.
  const float base=std::max(minimum,reference-depth);
  float height=std::max(minimum,reference+std::max(0.f,physical)-std::max(-std::min(0.f,physical),nativeDepth));
- height=std::max(minimum,base+boundedHeadHeightOffset(height-base,scale));
+ height=std::max(minimum,base+boundedHeadHeightOffset(height-base,scale,drop));
  if(blocked)height=std::min(height,base);
  return {height,base,height-base};
 }
