@@ -149,7 +149,7 @@ sealed class Launcher : Window {
         Bool(input,"manual_reload","Manual reload",
             "Take ammo from your offhand shoulder and insert it into the weapon.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
-            "Speeds up stick-based weapon changes in A Thief’s End.");
+            "Speeds up stick weapon changes and shoulder or hip draws in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
             "Uses the original game’s weapon spread.");
         var cheats=Page("Cheats",nav,pageHost,helpGroups);
