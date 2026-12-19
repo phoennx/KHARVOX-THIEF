@@ -188,6 +188,8 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 
 **Combined branch** — `features/native-stereo-pacing` (2026-12-19, in `all-features`): the deferred eye retire, pair overlap and display-paced producer above, with the `transport.cpp` conflict resolved as in `all-features`. Use it for an upstream PR: the display-paced producer was only measured on top of the other two. The three original branches (`deferred-eye-retire`, `pair-overlap`, `display-paced-producer`) were deleted on 2026-12-19 at the owner's request; do not recreate them.
 
+**Benchmark main vs `features/native-stereo-pacing`** (2026-12-19, VD at **120 Hz**, battle save, 2 runs each, DLLs `perf\dxgi-bench-main.dll` / `perf\dxgi-bench-pacing.dll`): FG off 64.9 → 75.9 pairs/s, render work per pair 14.2 → 11.9 ms, eye-2 retire 7.3 → 2.8 ms, XR spacing p50 15.4 → 13.5 ms but p95 16.4 → 17.4 ms, discards 0.3 → 0. FG on (cap 60 real): 56.1 → 56.9 real pairs/s, retire1 7.9 → 2.2 ms but render work per pair unchanged (16.5 → 16.3 ms), output p95/p99 11.8/14.3 → 11.1/12.0 ms, discards 0.5 → 0.2. One pacing+FG run stayed on the mono-cinema route (no stereo) and was discarded.
+
 **Tried and rejected (no measurable gain, do not redo without a new idea):**
 - Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
 - `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
