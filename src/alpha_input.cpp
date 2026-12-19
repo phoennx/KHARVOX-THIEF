@@ -36,6 +36,7 @@
 #include "physical_rope_pull.hpp"
 #include "physical_swimming.hpp"
 #include "menu_pointer.hpp"
+#include "hold_grip_layout.hpp"
 #include <safetyhook.hpp>
 #include <atomic>
 #include <mutex>
@@ -275,6 +276,9 @@ void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& s
   const auto loadout=controllerWeaponStartup(player);
   const int requested=fromShoulder?(hip?0:1):-1;
   auto action=fromShoulder?shoulderWeaponAction(loadout):ShoulderWeaponAction::Draw;
+  // Hold-grip weapons stow on grip release, so a shoulder grab always takes
+  // the weapon. Its draw waits out a holster still in flight.
+  if(fromShoulder&&alphaSettings().holdGripWeapons&&loadout.known)action=ShoulderWeaponAction::Draw;
   if(action==ShoulderWeaponAction::Holster&&slot>=0&&slot!=requested)action=ShoulderWeaponAction::Draw;
   const bool holster=action==ShoulderWeaponAction::Holster;
   const int target=action==ShoulderWeaponAction::Draw?shoulderWeaponSlot(player,fromShoulder?slot:from,
@@ -285,6 +289,19 @@ void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& s
    logf("ALPHA weapon choice queued action=%s target=%d current=%d state=%s source=%s",holster?"holster":"draw",target,slot,player.state,fromShoulder?"weapon-shoulder":"turn-stick-up");
   }else logf("ALPHA weapon choice skipped: unavailable inventory, transitional loadout or unverified holster action");
  }
+}
+// Optional hold-grip weapons: releasing the weapon-hand grip stows the equipped
+// gun through the same native slot=-1 action as the shoulder holster gesture.
+void holsterOnGripRelease(GripReleaseHolster& release,const NativePlayerSample& player,const hands::Snapshot& sample,bool eligible,bool held,uint64_t now){
+ eligible=eligible&&alphaSettings().holdGripWeapons&&shoulderHolsterReady&&firstPersonActive()&&
+  shoulderGrabContext(player.state)&&!heavyWeaponState(player.state)&&sample.focused&&sample.hands[1].tracked&&
+  sample.tick&&now>=sample.tick&&now-sample.tick<=100;
+ const auto loadout=eligible?controllerWeaponStartup(player):WeaponStartupSample{};
+ if(!release.update(eligible&&loadout.equipped(),held,now))return;
+ std::lock_guard lock(weaponCycleMutex);
+ weaponCycle={playerIdentity(player),sample.session,sample.bindingsEpoch,now,-1,true,false,true};
+ weaponCycle.delivery.holsterWeapon=loadout.weapon;
+ logf("ALPHA weapon grip released: holster queued state=%s",player.state);
 }
 bool requestWeaponChoice(uintptr_t input,int target){
  WeaponCycleRequest request;{std::lock_guard lock(weaponCycleMutex);request=weaponCycle;}
@@ -683,15 +700,29 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  static ShoulderGrabs shoulders;
  static CockingShoulderTransfer cockingShoulder;
  static BoatViewClick boatClick;
+ static HoldGripLayout holdLayout;static GripReleaseHolster gripHolster;HoldGripButtons holdButtons{};
  const auto applyHandLayout=[&](InputRoute route,BodyContext body){
   swapHands=weaponHand()==0&&leftHandInputRoute(route,body);
   static bool previousSwap=false;
   if(swapHands!=previousSwap){
-   mapper={};clicks={};shoulders={};swing={};cockingShoulder={};
+   mapper={};clicks={};shoulders={};swing={};cockingShoulder={};holdLayout={};gripHolster={};
    std::lock_guard cycleLock(weaponCycleMutex);weaponCycle={};
    previousSwap=swapHands;
   }
   if(swapHands)mapLeftHandInput(sample,alphaSettings().leftLayout);
+  holdButtons=holdLayout.apply(sample,alphaSettings().holdGripWeapons&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&
+   body!=BodyContext::Vehicle&&body!=BodyContext::MountedWeapon);
+ };
+ // Hold-grip weapons: the held grip keeps the gun without also sending its
+ // interact/reload Y. B reloads instead and A requests focus (L3).
+ const auto applyHoldGripButtons=[&](XINPUT_GAMEPAD& xr,const MappedMotion& mapped,bool armed,bool nativeHands){
+  if(!alphaSettings().holdGripWeapons)return;
+  if(armed){
+   mapper.consumeGripInteraction();
+   if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
+   if(holdButtons.reload)xr.wButtons|=XINPUT_GAMEPAD_Y;
+  }
+  if(holdButtons.focus&&!nativeHands)xr.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
  };
  static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee};
  static const bool showMeleeHints=options.physicalMelee&&alphaFlag("THIEF_HUD",true);
@@ -752,6 +783,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const auto inputOwner=scene.lockpick.valid()?scene.lockpick:playerIdentity(actor);
   auto mapped=mapper.update(sample,route,options,now,firearm,attachedRope(actor.state),groundRope,empty,nativeHands,inputOwner,ledge,face,cutscene,combat&&heavyWeaponState(actor.state));
   auto& out=state->Gamepad;auto xr=mapped.pad;
+  applyHoldGripButtons(xr,mapped,combat&&firearm,nativeHands);
   if(route==InputRoute::Cinema&&alphaSettings().menuPointer)xr.bRightTrigger=0;
   freeCoverControls(actor,sample,xr,vr);
   const bool shoulderContext=route==InputRoute::Combat&&!groundRope&&!nativeHands&&shoulderGrabContext(actor.state);
@@ -766,6 +798,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   queueWeaponChoice(actor,sample,weaponGestures,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
  const auto& cockingRight=sample.hands[1];
  const bool physicalRightGrip=cockingRight.profile==hands::Profile::Index?cockingRight.squeezeForce>=options.indexForce*.65f:cockingRight.squeeze>=options.gripPress*.65f;
+ holsterOnGripRelease(gripHolster,actor,sample,route==InputRoute::Combat&&!groundRope&&!nativeHands,physicalRightGrip,now);
  const bool shoulderDrawHeld=cockingShoulder.update(playerInputIdentity(actor,firstPersonRecenterSerial()),sample.session,sample.bindingsEpoch,
   vr&&firstPersonActive()&&sample.focused&&sample.headTracked&&cockingRight.tracked&&sample.tick&&now>=sample.tick&&now-sample.tick<=100,
   physicalRightGrip,(shoulder.pressed&2u)&&shoulderWeaponAction(controllerWeaponStartup(actor))==ShoulderWeaponAction::Draw);
@@ -937,6 +970,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  const bool cutscene=(route==InputRoute::Cinema||route==InputRoute::CinematicActions)&&scene.kind==NativeScene::Cutscene&&!scene.mainMenu&&!scene.loading&&!scene.document;
  const bool carryingHeavy=combat&&heavyWeaponState(player.state);
  auto mapped=mapper.update(sample,route,options,now,firearm,attachedRope(player.state),groundRope,unarmedLT,nativeHands,owner,ledgeAction,promptedFace,cutscene,carryingHeavy,duelPhase,(keycard||portrait)&&unarmedLT);auto xr=mapped.pad;const bool valid=mapped.valid;
+ applyHoldGripButtons(xr,mapped,combat&&firearm,nativeHands);
  static bool wheelActionArmed{},wheelActionHeld{};
  const int vertical=std::abs(int(xr.sThumbLY));
  if(!wheel||!valid||!mapped.axesReady[0]){
@@ -991,6 +1025,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
  if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
  queueWeaponChoice(player,sample,gameplay,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
+ holsterOnGripRelease(gripHolster,player,sample,route==InputRoute::Combat&&!groundRope&&!nativeHands,physicalRightGrip,now);
  const bool supportAim=combat&&firearm&&twoHandAim(player,physical);
  if(combat){
   // With a firearm only acquired support requests aim. Empty hands retain
