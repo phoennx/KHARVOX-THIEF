@@ -23,6 +23,7 @@
 #include <d3d12sdklayers.h>
 #include <psapi.h>
 #include "game_hud.hpp"
+#include "cached_upload_heaps.hpp"
 #include <set>
 using Microsoft::WRL::ComPtr;
 static std::mutex logMutex, hookMutex;
@@ -31,6 +32,7 @@ static std::map<IDXGISwapChain*,ComPtr<ID3D12CommandQueue>> queues;
 static bool graphicsDebugRequested(){wchar_t flag[2]{};GetEnvironmentVariableW(L"THIEF_GRAPHICS_DEBUG",flag,2);return flag[0]==L'1';}
 static void enableGraphicsDebug(){
  if(thief::gameBinary()==thief::GameBinary::Unknown||thief::flatGameplayProbeEnabled()||thief::alphaFlatTestEnabled())return;
+ installCachedUploadHeaps();
  initializeGpuDiagnostic();
  installNativeResolutionAdapter();
  static std::once_flag once;std::call_once(once,[]{

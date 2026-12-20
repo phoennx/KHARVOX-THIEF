@@ -40,6 +40,13 @@ struct Profile {
  std::vector<uintptr_t> layout;
 };
 std::atomic<std::shared_ptr<const Profile>> profile;
+// The draw hooks see every submesh draw of every view. Bits of the published
+// profile's submeshes let them reject the rest without the shared profile's
+// lock and reference count. publish() sets new bits before the store and
+// clears stale ones after it; clearBodyVisibility leaves bits (slow path only).
+std::array<std::atomic<uint64_t>,64> ownedBits{};
+unsigned ownedBit(uintptr_t submesh){return unsigned(submesh>>10)&4095;}
+bool mayOwn(uintptr_t submesh){const auto b=ownedBit(submesh);return ownedBits[b>>6].load(std::memory_order_relaxed)>>(b&63)&1;}
 std::mutex preparationMutex;
 std::shared_ptr<const Profile> prepared;
 uintptr_t imageBase{};bool installed{};
@@ -141,6 +148,7 @@ bool upload(Part& p,ID3D12GraphicsCommandList* list){
 }
 void drawOwned(safetyhook::Context& c,uintptr_t submesh,uintptr_t originalView,const char* path){
  if(c.r8==1&&!c.r9&&suppressReloadPartDraw(submesh,c.rdx)){c.rip+=3;return;}
+ if(!mayOwn(submesh))return;
  const auto state=profile.load(std::memory_order_acquire);if(!state)return;
  const auto found=state->parts.find(submesh);if(found==state->parts.end())return;
  auto& part=*found->second;
@@ -199,6 +207,14 @@ void drawBatched(safetyhook::Context& c){
 }
 }
 void clearBodyVisibility(){profile.store({},std::memory_order_release);}
+// Callers hold preparationMutex.
+void publish(const std::shared_ptr<const Profile>& next){
+ std::array<uint64_t,64> bits{};
+ for(const auto& entry:next->parts){const auto b=ownedBit(entry.first);bits[b>>6]|=1ull<<(b&63);}
+ for(unsigned i=0;i<bits.size();++i)ownedBits[i].fetch_or(bits[i]);
+ profile.store(next,std::memory_order_release);
+ for(unsigned i=0;i<bits.size();++i)ownedBits[i].fetch_and(bits[i]);
+}
 bool hasPreparedHands(uintptr_t mesh,uintptr_t drawable){
  const auto state=profile.load(std::memory_order_acquire);
  return state&&state->mesh==mesh&&state->handDrawables.contains(drawable);
@@ -239,7 +255,7 @@ void prepareBodyVisibility(uintptr_t player,uintptr_t handle,uint32_t generation
   }
  }
  const auto now=GetTickCount64();
- if(sameRig&&previous->mesh==mesh&&previous->layout==layout&&(!previous->retryAfter||now<previous->retryAfter)){profile.store(previous,std::memory_order_release);return;}
+ if(sameRig&&previous->mesh==mesh&&previous->layout==layout&&(!previous->retryAfter||now<previous->retryAfter)){publish(previous);return;}
  auto next=std::make_shared<Profile>();next->handle=handle;next->generation=generation;next->mesh=mesh;next->skeleton=skeleton;next->asset=asset;next->layout=std::move(layout);
  if(sameRig&&previous->region.valid())next->region=previous->region;
  else if(alphaSettings().bodyVisibility!=BodyVisibility::FullBody&&(!skeleton||!asset||!regionFor(skeleton,asset,next->region))){
@@ -260,7 +276,7 @@ void prepareBodyVisibility(uintptr_t player,uintptr_t handle,uint32_t generation
  // Revalidate current owner after the bounded asset reads.
  uintptr_t current{},currentMesh{};uint32_t gen{};
  if(!readField(handle+8,current)||!current||!readField(current+0xbc,gen)||gen!=generation||!readField(current+0x198,currentMesh)||currentMesh!=mesh){clearBodyVisibility();return;}
- prepared=next;profile.store(next,std::memory_order_release);
+ prepared=next;publish(next);
  logf("ALPHA body visibility prepared mode=%u parts=%u supported=%u indices=%u/%u handle=%p generation=%u; current playable rig",unsigned(alphaSettings().bodyVisibility),unsigned(parts.size()),supported,kept,total,(void*)handle,generation);
 }
 void installBodyVisibility(){

@@ -54,7 +54,25 @@ inline NativeScene classifyAlphaScene(float dt,std::string_view camera,bool live
     (camera=="CameraLookAround"&&heavyWeaponState(playerState))))return NativeScene::GameplayCandidate;
  return NativeScene::Unknown;
 }
-inline bool readMemory(uintptr_t p,void* out,size_t n){SIZE_T done{};return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&done)&&done==n;}
+// Hooks on the render workers read native fields per draw. ReadProcessMemory
+// on our own process costs a syscall per field (measured ~13% of worker CPU),
+// so copy directly and let a fault on unmapped memory fail the read instead.
+inline int guardedReadFilter(EXCEPTION_POINTERS* e){
+ const auto code=e->ExceptionRecord->ExceptionCode;
+ if(code==STATUS_GUARD_PAGE_VIOLATION&&e->ExceptionRecord->NumberParameters>=2){
+  // The fault consumed the guard (e.g. a thread stack's growth page): put it back.
+  MEMORY_BASIC_INFORMATION m{};const auto page=e->ExceptionRecord->ExceptionInformation[1]&~uintptr_t(0xfff);DWORD old{};
+  if(VirtualQuery(reinterpret_cast<void*>(page),&m,sizeof(m)))VirtualProtect(reinterpret_cast<void*>(page),0x1000,m.Protect|PAGE_GUARD,&old);
+  return EXCEPTION_EXECUTE_HANDLER;
+ }
+ return code==EXCEPTION_ACCESS_VIOLATION||code==EXCEPTION_IN_PAGE_ERROR?EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH;
+}
+inline bool readMemory(uintptr_t p,void* out,size_t n){
+ if(p<0x10000||p+n<p||p+n>0x800000000000ull)return false;
+ bool ok=true;guardedNativeRead=true;
+ __try{memcpy(out,reinterpret_cast<const void*>(p),n);}__except(guardedReadFilter(GetExceptionInformation())){ok=false;}
+ guardedNativeRead=false;return ok;
+}
 template<class T> inline bool readField(uintptr_t p,T& out){return readMemory(p,&out,sizeof(out));}
 inline NativeLoadingScreen nativeLoadingScreen(uintptr_t base){
  // LoadingScreen's request setter2ba7c0 and render/update2ba980 own these

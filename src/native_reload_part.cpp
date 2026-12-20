@@ -151,9 +151,17 @@ bool bounds(ReloadPartProfile& p,bool cocking=false){
  }
  return true;
 }
+// suppressReloadPartDraw runs for every single-instance draw of every view.
+// Submeshes ever published as duplicate draws set a bit here before their
+// publication is stored (bits are never cleared), so every other draw is
+// rejected without locking the shared publication.
+std::array<std::atomic<uint64_t>,64> duplicateBits{};
+unsigned duplicateBit(uintptr_t submesh){return unsigned(submesh>>10)&4095;}
 struct Publication {ReloadPartProfile profile;Pose desired;uint64_t serial{};mutable std::atomic<uint64_t> tick;bool modelLocal{},hidden{},rigidRest{};
  bool followsClip{};
- Publication(const ReloadPartProfile& p,Pose d,uint64_t s,uint64_t t,bool local=false,bool hide=false,bool rigid=false):profile(p),desired(d),serial(s),tick(t),modelLocal(local),hidden(hide),rigidRest(rigid){}};
+ Publication(const ReloadPartProfile& p,Pose d,uint64_t s,uint64_t t,bool local=false,bool hide=false,bool rigid=false):profile(p),desired(d),serial(s),tick(t),modelLocal(local),hidden(hide),rigidRest(rigid){
+  for(const auto& draw:profile.duplicateDraws){const auto b=duplicateBit(draw.submesh);duplicateBits[b>>6].fetch_or(1ull<<(b&63));}
+ }};
 // Empty magazine visibility and slide motion can coexist. Each publisher
 // owns one channel; clearing/refreshing it cannot erase the other part.
 std::array<std::atomic<std::shared_ptr<const Publication>>,size_t(ReloadPartChannel::Count)> publications;
@@ -355,6 +363,7 @@ void reloadPartDeferred(uintptr_t command,uintptr_t lock){
 }
 void restoreReloadPartDeferred(uintptr_t lock){restoreReloadPartSkinning(lock-0x220);}
 bool suppressReloadPartDraw(uintptr_t submesh,uint64_t indices){
+ const auto bit=duplicateBit(submesh);if(!(duplicateBits[bit>>6].load(std::memory_order_relaxed)>>(bit&63)&1))return false;
  const auto v=publications[size_t(ReloadPartChannel::Magazine)].load(std::memory_order_acquire);
  if(!v||(!v->hidden&&v->modelLocal)||v->profile.duplicateDraws.empty())return false;
  const auto it=std::find_if(v->profile.duplicateDraws.begin(),v->profile.duplicateDraws.end(),[&](const auto& d){return d.submesh==submesh&&d.indices==indices;});

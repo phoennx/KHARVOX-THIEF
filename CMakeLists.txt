@@ -161,7 +161,7 @@ add_library(dxgi SHARED src/proxy.cpp src/transport.cpp src/camera_hook.cpp src/
  third_party/circle/common/quat.cpp third_party/circle/common/mat4.cpp third_party/circle/xr_math/cinema_quad.cpp
  third_party/circle/features/pacing/slot_choice.cpp third_party/circle/stereo_seq/eye_pairing.cpp third_party/circle/stereo_seq/stereo_taa.cpp)
 target_compile_features(dxgi PRIVATE cxx_std_20)
-target_sources(dxgi PRIVATE src/native_resolution.cpp src/gpu_diagnostic.cpp src/native_fsr.cpp src/native_dlss.cpp)
+target_sources(dxgi PRIVATE src/cached_upload_heaps.cpp src/native_resolution.cpp src/gpu_diagnostic.cpp src/native_fsr.cpp src/native_dlss.cpp)
 target_sources(dxgi PRIVATE src/cinema_trace.cpp)
 target_sources(dxgi PRIVATE src/cinema_room.cpp)
 add_executable(thief-cinema-room-check EXCLUDE_FROM_ALL tools/cinema-room-check.cpp src/cinema_room.cpp src/pause_bindings_image.cpp)
