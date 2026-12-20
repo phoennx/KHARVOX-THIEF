@@ -335,3 +335,10 @@ target_compile_features(thief-cinema-publisher-check PRIVATE cxx_std_20)
 target_compile_definitions(thief-cinema-publisher-check PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX XR_NO_PROTOTYPES XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D12)
 target_include_directories(thief-cinema-publisher-check PRIVATE src third_party/openxr/include)
 target_link_libraries(thief-cinema-publisher-check PRIVATE dxgi.lib d3d12)
+
+# Records the runtime's lens visibility masks for both eyes (headset required).
+add_executable(thief-xr-visibility-mask tools/xr-visibility-mask.cpp)
+target_compile_features(thief-xr-visibility-mask PRIVATE cxx_std_20)
+target_compile_definitions(thief-xr-visibility-mask PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX XR_NO_PROTOTYPES XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D12)
+target_include_directories(thief-xr-visibility-mask PRIVATE third_party/openxr/include)
+target_link_libraries(thief-xr-visibility-mask PRIVATE d3d12 dxgi)
