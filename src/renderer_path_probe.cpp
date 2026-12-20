@@ -47,7 +47,7 @@
 namespace {
 safetyhook::InlineHook* hook{};
 std::atomic<bool> installed{},requested{},used{};
-bool pairProbe{},continuousMode{},rainBasisReady{};
+bool pairProbe{},continuousMode{},rainBasisReady{},sharedShadowsReady{};
 std::atomic<bool> stereoEnabled{};
 std::atomic<bool> singleEyeComparison{};
 std::atomic<bool> nativeTemporalComparison{};
@@ -89,6 +89,30 @@ bool installWaterPropertiesOnce(uintptr_t base){
     !thief::readMemory(base+thief::gameRva(0x1577601,0x1662dd1),b.data(),b.size())||b!=end)return false;
  waterPropertiesEnd=base+thief::gameRva(0x1577601,0x1662dd1);
  auto* h=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+thief::gameRva(0x15773e3,0x1662bb3)),waterPropertiesOnce));
+ return bool(*h);
+}
+// Shadow maps are view independent: the light cameras are prepared once per
+// frame and each eye only rebases its viewport upload (LocalShadowRasterViews),
+// so the second eye would redraw the same depth into the same atlas/cascades.
+// While the second eye records, KickOffRenderJob runs these jobs as no-ops; the
+// second eye samples the maps its first eye left on the GPU queue.
+std::atomic<bool> sharedShadowEye{};
+std::array<uintptr_t,5> sharedShadowJobs{};
+std::atomic<unsigned> sharedShadowSkips{};
+void skippedShadowJob(uint64_t){}
+void shareEyeShadowJob(safetyhook::Context& ctx){
+ if(!sharedShadowEye.load(std::memory_order_relaxed))return;
+ for(auto job:sharedShadowJobs)if(ctx.rcx==job){ctx.rcx=reinterpret_cast<uintptr_t>(&skippedShadowJob);sharedShadowSkips.fetch_add(1,std::memory_order_relaxed);return;}
+}
+bool installSharedEyeShadows(uintptr_t base){
+ wchar_t flag[2]{};GetEnvironmentVariableW(L"THIEF_SHARED_EYE_SHADOWS",flag,2);if(flag[0]==L'0'||thief::lostLegacy())return false;
+ const std::array<unsigned char,10> entry{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};std::array<unsigned char,10> actual{};
+ if(!thief::readMemory(base+0x15670d0,actual.data(),actual.size())||actual!=entry)return false;
+ // RenderLocalShadowPrePass clears the local atlas tiles, so it is skipped
+ // together with the spot/omni draws; PreSunShadowPass and the screen-space
+ // resolves (sun, cloud, local) still run for every eye.
+ sharedShadowJobs={base+0x156cbb0,base+0x156cee0,base+0x156d320,base+0x156dfc0,base+0x156e290};
+ auto* h=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+0x15670d0),shareEyeShadowJob));
  return bool(*h);
 }
 void coarseAllocateOnce(safetyhook::Context& ctx){uintptr_t p{};if(thief::readField(ctx.r15+8,p)&&isReplay(p))ctx.r9=0;}
@@ -812,7 +836,10 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  visibilityPass.next();
  thief::ShadowDrawAudit::begin(before.frame,secondEye);
  if(trackDeferredPose)thief::DeferredPoseEye::poses.replay(thief::DeferredPoseEye::recordsFor(before.params));
+ sharedShadowEye.store(sharedShadowsReady&&continuousMode,std::memory_order_relaxed);
  hook->call<void>(manager,a2,a3,a4,&secondOutput);
+ sharedShadowEye.store(false,std::memory_order_relaxed);
+ if(sharedShadowsReady){static unsigned reports{};if(++reports<=3||reports%3600==0)logf("stereo shared eye shadows frame=%llu pairs=%u skippedJobs=%u; second eye reuses first-eye shadow maps",before.frame,reports,sharedShadowSkips.load());}
  if(retireTowerGeometry)thief::TowerGeometryEye::endRecording();
  if(trackDeferredPose)thief::DeferredPoseEye::poses.endEye();
  thief::ShadowDrawAudit::end();
@@ -952,6 +979,7 @@ void installRendererPathProbe(){
   if(pairProbe)logf("stereo tower GPU snapshot installed=%d",thief::TowerGeometryEye::install(base));
   if(pairProbe)thief::ShadowComparison::install(base);
   if(pairProbe)logf("stereo shared water property guard installed=%d; comparison build, native simulation is not replayed",installWaterPropertiesOnce(base));
+  if(pairProbe){sharedShadowsReady=installSharedEyeShadows(base);logf("stereo shared eye shadows installed=%d",sharedShadowsReady);}
  }else if(pairProbe&&!installWaterPropertiesOnce(base)){
   logf("TLL native stereo refused: water scheduling contract");return;
  }
