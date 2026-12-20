@@ -155,7 +155,7 @@ sealed class Launcher : Window {
         Bool(input,"same_side_sidearm","Sidearm on weapon-side hip",
             "Draw the sidearm from the hip on your weapon-hand side instead of across your torso.");
         Bool(input,"hold_grip_weapons","Hold grip to keep weapon",
-            "A weapon stays in your hand only while you hold its grip. Release to holster. B reloads, right stick up jumps, right stick down crouches and A focuses.");
+            "A weapon stays in your hand while you hold either grip. Release both to holster. The trigger only fires a weapon in your hand. B reloads, right stick up jumps, right stick down crouches and A focuses.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
             "Speeds up stick weapon changes and shoulder or hip draws in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
@@ -238,7 +238,7 @@ sealed class Launcher : Window {
             diagrams.Children.Add(image);
         }
         Heading(notes,"Quick controls");
-        var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Grip across your torso (or at your weapon-side hip with Sidearm on weapon-side hip) for the sidearm or behind your shoulder for a long gun. Repeat to stow. With Hold grip to keep weapon on, keep squeezing to hold it and release to stow; B reloads, the right stick jumps up and crouches down, and A focuses. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button. For the attic toy pistol, release the trigger, then squeeze and release the weapon-hand grip away from your shoulder.",14,Brushes.White);
+        var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Grip at your weapon-side hip (or across your torso with Sidearm on weapon-side hip off) for the sidearm or behind your shoulder for a long gun. With Hold grip to keep weapon on (the default), keep squeezing either grip to hold it and release both to stow, and the trigger only fires a weapon in your hand; B reloads, the right stick jumps up and crouches down, and A focuses; with it off, repeat the gesture to stow. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button. For the attic toy pistol, release the trigger, then squeeze and release the weapon-hand grip away from your shoulder.",14,Brushes.White);
         basics.Margin=new Thickness(0,0,0,7);notes.Children.Add(basics);
         var leftHand=Text("In Left Hand Mode, reach to the right hip or behind the left shoulder. With Keep standard sticks, move with the left stick and turn with the right. The other left-hand layouts swap those sticks. Vehicles, mounted guns and lockpicking keep their usual controls.",14,Brushes.White);
         leftHand.Margin=new Thickness(0,0,0,16);notes.Children.Add(leftHand);
