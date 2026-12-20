@@ -254,6 +254,10 @@ void finishTorchArms(safetyhook::Context& c){
 struct SupportState {
  twohand::Grab grab;uintptr_t ownerHandle{},weaponHandle{};uint32_t generation{},weaponGeneration{};
  uint64_t session{},epoch{},recenter{},last{};bool applied{};
+ // Off-hand controller position in the firing wrist's frame at the moment
+ // the grab first holds. Steering keeps THAT direction, so grabbing never
+ // swings the weapon; the authored support pose only places the visible hand.
+ Vec3 grabLocal{};bool grabCaptured{};
 } support;
 struct SupportInput {uintptr_t ownerHandle{},weaponHandle{};uint32_t generation{},weaponGeneration{};uint64_t session{},epoch{},recenter{},tick{};bool held{},applied{};Pose muzzle{};};
 std::mutex supportInputMutex;SupportInput supportInput;
@@ -386,6 +390,7 @@ void update(safetyhook::Context& c){
  const bool ammoReserved=magazinePress||manualCockingReserved(p);
  if(fresh||!inputValid)support.grab.update(inputValid,squeeze,supportThreshold,grabReady&&distance<=capture,ammoReserved,grabReady&&distance>releaseDistance);
  const bool latched=support.grab.latched;
+ if(!latched)support.grabCaptured=false;
  // The provisional pistol locator can acquire aim, but must never pull the
  // left wrist into the known-wrong hip pose. Attach only with a qualified
  // native aimed pair or the fitted pistol reference, without another press.
@@ -399,7 +404,13 @@ void update(safetyhook::Context& c){
    // Pistols (native slot0) ALWAYS follow the dominant controller. The
    // support hand only attaches and requests aim; it cannot yaw/roll them.
    stock=slot==1&&alphaSettings().virtualGunstock;
-   wrists[main]=twohand::heldWrist(primary,relative.position,wrists[off].position,carriedHead,alphaSettings().scale,slot==1,stock,main);
+   if(!support.grabCaptured){
+    support.grabLocal=circlevr::compose(circlevr::inverse(primary),Pose{Quat{},wrists[off].position}).position;
+    support.grabCaptured=true;
+    logf("ALPHA two-hand grab direction captured weapon=%p local=(%.4f %.4f %.4f) authored=(%.4f %.4f %.4f); weapon keeps its controller aim at grab",
+     (void*)weapon,support.grabLocal.x,support.grabLocal.y,support.grabLocal.z,relative.position.x,relative.position.y,relative.position.z);
+   }
+   wrists[main]=twohand::heldWrist(primary,support.grabLocal,wrists[off].position,carriedHead,alphaSettings().scale,slot==1,stock,main);
   }
  }
  // Solve the firing arm first. The support hand follows the ACTUAL solved
