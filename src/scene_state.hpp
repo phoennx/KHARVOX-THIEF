@@ -69,9 +69,14 @@ inline int guardedReadFilter(EXCEPTION_POINTERS* e){
 }
 inline bool readMemory(uintptr_t p,void* out,size_t n){
  if(p<0x10000||p+n<p||p+n>0x800000000000ull)return false;
+#ifdef ReadProcessMemory
+ // Checks that substitute ReadProcessMemory with a fixture keep that seam.
+ SIZE_T done{};return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<LPCVOID>(p),out,n,&done)&&done==n;
+#else
  bool ok=true;guardedNativeRead=true;
  __try{memcpy(out,reinterpret_cast<const void*>(p),n);}__except(guardedReadFilter(GetExceptionInformation())){ok=false;}
  guardedNativeRead=false;return ok;
+#endif
 }
 template<class T> inline bool readField(uintptr_t p,T& out){return readMemory(p,&out,sizeof(out));}
 inline NativeLoadingScreen nativeLoadingScreen(uintptr_t base){
