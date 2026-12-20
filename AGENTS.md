@@ -161,10 +161,27 @@ The launcher verifies its package hashes, so a rebuilt DLL cannot replace the ca
 - `Start-Custom.ps1 -Dll <path> -Tag <name> [-Env @{THIEF_FG_COMMUNITY='0';THIEF_FRAME_GENERATION='0'}] [-NoMenu]`: copies the DLL into the game folder, starts `u4.exe` with that environment, logs to `perf\logs\<tag>-*.log` and loads the save. **God mode is forced** (the owner's save is a battle).
 - `Stop-Custom.ps1`: stops the game and puts the package `dxgi.dll` back.
 - `Compare-Dll.ps1 -Dll <path> -Tag <name> [-Env ...]`: one full run, then `Measure-Log.ps1` prints the averages of the last 6 five-second log windows (render-thread stages, pairs/s, XR output intervals, fresh/discarded XR frames, GPU ms per eye).
-- `perf\sampler\` is a small sampling profiler (`sampler.exe <pid> <seconds> [threads]`) giving CPU per thread/module and exact `u4.exe` RVA hotspots (`u4-rva.txt`).
+- `perf\sampler\` is a small sampling profiler (`sampler.exe <pid> <seconds> [threads] [intervalUs]`) giving CPU per thread/module and exact `u4.exe` RVA hotspots (`u4-rva.txt`, and one `u4-rva-<tid>.txt` per thread). Map RVAs to functions with the `.pdata` table of `u4.exe` (or `zword` `function_at`).
+- `perf\hotprobe\` (`hotprobe.exe <pid> <rvaHex> <offHex> <seconds>`) samples the job workers, keeps the samples whose RIP is `u4.exe+rva`, and reports `VirtualQueryEx` protection of `rax+off` plus which surrounding bytes change. It found the write-combined upload-heap reads.
 - Keep A/B DLLs as `perf\dxgi-<tag>.dll`. The battle save varies by ±2 pairs/s between runs: repeat a run before trusting a small difference.
 
 Building needs `third_party/circle` from the modder's `circle.zip` (repo root, ignored; the public KHARVOX-CIRCLE lacks `input/velocity_punch.hpp` and `features/menu/reticle_image.hpp`). The same files are tracked on the fork's `main` only, in `vendor/circle/` (original modder's code, added 2026-12-19 at the owner's request); restore with `git archive origin/main vendor/circle | tar -x --strip-components=1 -C third_party` and the recent amalgamated SafetyHook (v0.7.0; older copies fail on `StartDisabled`).
+
+## Tools Available to Agents
+
+Think of these whenever a task needs analysis, profiling or debugging, and prefer them to writing a new ad-hoc tool. The MCP servers are registered for every project in T3 Code (environment level); they load in new conversations.
+
+| Need | Tool | How to use it here |
+| --- | --- | --- |
+| Decompile or search `u4.exe` / `tll.exe` | **`zword` MCP** (use first: much faster than Ghidra) | Opens only files under `C:\Users\axel0\zword\samples` (a copy of `u4.exe` is there; image base `0x140000000`, so `u4.exe+0xNNN` = `0x140000000+0xNNN`). No PDB, but strings carry C++ names: render job names (`RenderSpecularIbl`…), assert paths and `Class::Method` signatures. Its debugger tools are off (server started without `--enable-debugger`). |
+| Same, fallback | **`ghidra` MCP** | `u4.exe` pre-analyzed; slower. |
+| Live debugging of the game | **`windbg` MCP** (Microsoft's official one, WinDbg 1.2612, Store app) | The MCP attaches to an open WinDbg session: start `WinDbgX.exe -pn u4.exe` first, then `list_sessions` / `connect_session`, `show_output` to run commands, `request_break` / `wait_for_break`. Command-line debugger alias: `cdbX64.exe`. Pausing the game drops the VR frame loop and can end the Virtual Desktop session: use one-shot or conditional breakpoints, never a plain breakpoint in per-draw code. |
+| GPU cost per render pass | **PIX on Windows 2612.15** + **`pix` MCP** | `C:\Program Files\Microsoft PIX\2612.15\`. Take timing captures with `pixtool.exe` or the PIX UI; the `pix` MCP (`PixTimingCapturesMcp.exe`) analyzes `.wpix` files. Procedure: `skills\pix-timing-capture-analysis\SKILL.md` in the PIX folder. The game ships `WinPixEventRuntime.dll`, so its passes should be named. The MCP path contains the PIX version: re-point it after a PIX update. Not yet tried on the game with the proxy `dxgi.dll`. |
+| CPU hardware counters (cache misses, uncached loads, contention, call stacks) | **AMD uProf 6.0** CLI | `C:\Program Files\AMD\AMDuProf\bin\AMDuProfCLI.exe`. On this Ryzen 7 9700X: core PMCs yes (6 per core), time- and event-based sampling yes; IBS and L3/DF/UMC uncore counters no. Its `AMDProfilerLoadService` (loads the AMDPcore, AMDCpuProfiler, AMDPowerProfiler drivers) is set to **Manual** because the owner wants no idle cost: start it elevated before profiling (`Start-Process powershell -Verb RunAs` → `Start-Service AMDProfilerLoadService`) and stop it afterwards. |
+| Waits, thread wake-ups, critical path | **`etw` MCP** + `wpr.exe` | Record a trace with `wpr.exe`, analyze it with the MCP (`do_critical_path_analysis_by_thread_and_time`). Suited to the job system, which is latency-bound (~6 of 16 cores busy). |
+| XR without the headset | **`openxr-simulator` MCP** + runtime | Per process only: `-Env @{XR_RUNTIME_JSON='C:\Users\axel0\AppData\Local\Programs\OpenXR-Simulator\openxr_simulator.json'}` with `Start-Custom.ps1` / `Compare-Dll.ps1` (Virtual Desktop stays the active runtime). Resolution and preview rate live in `%LOCALAPPDATA%\OpenXR-Simulator\settings.json` (owner's values: 2064×2208, `preview_fps` 90): back it up and restore it, write it without BOM. Its loop runs at 90 Hz and it has no `XR_KHR_visibility_mask`. |
+| Lens visibility mask | `thief-xr-visibility-mask` (`tools/xr-visibility-mask.cpp`) | `thief-xr-visibility-mask.exe <openxr_loader.dll> <out.json>` with the headset connected. Quest 3 on Virtual Desktop: hidden area 10.9 % per eye (`perf\visibility-mask-vd.json`). |
+| A/B runs, logs, sampling | `perf\` scripts, `perf\sampler`, `perf\hotprobe` | See *Testing a locally built `dxgi.dll`* above. |
 
 ## Performance Work Log
 
@@ -190,14 +207,23 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 
 **Benchmark main vs `features/native-stereo-pacing`** (2026-12-19, VD at **120 Hz**, battle save, 2 runs each, DLLs `perf\dxgi-bench-main.dll` / `perf\dxgi-bench-pacing.dll`): FG off 64.9 → 75.9 pairs/s, render work per pair 14.2 → 11.9 ms, eye-2 retire 7.3 → 2.8 ms, XR spacing p50 15.4 → 13.5 ms but p95 16.4 → 17.4 ms, discards 0.3 → 0. FG on (cap 60 real): 56.1 → 56.9 real pairs/s, retire1 7.9 → 2.2 ms but render work per pair unchanged (16.5 → 16.3 ms), output p95/p99 11.8/14.3 → 11.1/12.0 ms, discards 0.5 → 0.2. One pacing+FG run stayed on the mono-cinema route (no stereo) and was discarded.
 
+**CPU frame-time work** (2026-12-20, commits `256bf20`..`e6636cb` in `features/native-stereo-pacing`, merged in `all-features`; simulator, grass-field save, 2496×2688, CPU-bound):
+- *Shared eye shadows* (`256bf20`): a mid hook on `KickOffRenderJob` (`u4.exe+0x15670d0`) runs the sun cascade, main-view-into-sun, local prepass, spot and omni shadow jobs as no-ops on the second eye (light cameras are per frame, maps identical). 59.2 → 61.5 pairs/s, eye-2 GPU about −1.3 ms. `THIEF_SHARED_EYE_SHADOWS=0` disables it. Right-eye images identical. Not yet checked indoors with spot/omni lights.
+- *Direct native reads* (`40507cd`, fixture seam `e6636cb`): `thief::readMemory` was a `ReadProcessMemory` syscall per field (~13 % of busy worker CPU); now an SEH-guarded copy. → 66.8 pairs/s.
+- *Lock-free draw filters* (`5e5b584`): bitsets before the contended `atomic<shared_ptr>` loads in body visibility and reload part hooks. Within noise.
+- *Cached upload heaps* (`66bfa56`, `src/cached_upload_heaps.cpp`): the hot spot `u4.exe+0x19b9aae` (27 % of u4 worker CPU) was not view work but **reads from write-combined D3D12 upload memory** (`PAGE_WRITECOMBINE`): the port writes per-draw instance records there and reads flags back. Upload heaps ≥ 32 MiB (the game makes three via `CreateHeap1`, 1.1 GiB) are now created as custom write-back/L0 heaps. → **85.9 pairs/s** (draw0 7.6 → 5.8 ms, draw1 5.4 → 3.3 ms), now GPU-bound in the simulator; GPU-bound A/B at 3328×3584 shows no GPU cost (54.5 vs 54.6). `THIEF_CACHED_UPLOAD_HEAPS=0` disables it.
+- Checked and not worth it: `RenderSpecularIbl` is screen-space (not shareable); world-influence / material-mod particle passes and rain occluders cost < 0.2 ms together. Remaining CPU hot spots are atomic contention inside the engine (`lock xadd` at `u4.exe+0x19eb023`, `lock cmpxchg` at `+0x1787d1a`, spinlock at `+0x15a1199`).
+- Headset run (VD 120 Hz, all-features `77b064e`, ~25 s): 75–78 pairs/s, CPU 6.8 + 3.0 ms per pair, GPU 6.1 + 6.1 ms per pair → **GPU-bound** (VD's encoder shares the GPU).
+
 **Tried and rejected (no measurable gain, do not redo without a new idea):**
 - Independent high-priority D3D12 queue for the XR eye copies and FrameGen (instead of the game queue outside the 3D Room).
 - `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
 - In-game `AdvDisplayShadows=1` or `AdvDisplayModelQuality=0` (`Uncharted4_data\screeninfo.cfg`): no CPU or GPU change.
-- Sharing CPU work between the eyes (culling/draw recording): judged unrealistic, it would mean rewriting the engine's visibility path.
+- Sharing CPU work between the eyes (culling/draw recording): judged unrealistic, it would mean rewriting the engine's visibility path. (The big per-draw cost turned out to be the write-combined reads above, not the recording itself.)
 
 **Open ideas:**
 - Now GPU-bound without FG: reaching 90 needs ~11.1 ms of GPU per pair (now ~12.6). Lower GPU cost per eye (DLSS Balanced instead of Quality, render scale) is the remaining lever; not measured yet.
+- Next GPU step (2026-12-20): take a PIX timing capture to get the cost of each pass. Candidates without quality loss: the lens visibility mask (10.9 % hidden per eye on Quest 3, estimated 5–9 % GPU; the engine has a `ShadingRateSource`, so VRS may help), and the game's original DLSS 2.4.12, which cost ~0.6 ms per eye less than the installed 310.9.16 (owner's visual verdict needed).
 - In the battle save the game makes only 42–44 real pairs/s, below the 45 FG cap, so FG misses (10–18 discards per 5 s). Suggested to the owner: 80 Hz in Virtual Desktop (cap 40); result not yet measured.
 
 ## Code Style
