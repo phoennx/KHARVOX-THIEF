@@ -220,10 +220,11 @@ Check this before starting performance work. Hardware: RTX 5070 Ti, Ryzen 7 9700
 - `THREAD_PRIORITY_HIGHEST` on the XR thread: lower timer-wake peaks, but discarded frames unchanged.
 - In-game `AdvDisplayShadows=1` or `AdvDisplayModelQuality=0` (`Uncharted4_data\screeninfo.cfg`): no CPU or GPU change.
 - Sharing CPU work between the eyes (culling/draw recording): judged unrealistic, it would mean rewriting the engine's visibility path. (The big per-draw cost turned out to be the write-combined reads above, not the recording itself.)
+- Lens visibility mask (2026-12-20): after the native scene depth-stencil clear, the hidden area of `XR_KHR_visibility_mask` was re-cleared to near depth with `ClearDepthStencilView` rectangles. It worked, but the gain was only GPU 11.61 → 11.51 ms per pair (~1 %, simulator, 3 runs each): post-processing (49 % of GPU) runs full-screen at output size and is untouched. Masking the depth-only copies and the output-size overlay depth added +0.25–0.5 ms CPU per pair. The NVIDIA driver fast-fails (0xc0000409 in `nvwgf2umx.dll`) with 176 rectangles in one clear. The owner dropped it as useless; the branch was deleted.
 
 **Open ideas:**
 - Now GPU-bound without FG: reaching 90 needs ~11.1 ms of GPU per pair (now ~12.6). Lower GPU cost per eye (DLSS Balanced instead of Quality, render scale) is the remaining lever; not measured yet.
-- Next GPU step (2026-12-20): take a PIX timing capture to get the cost of each pass. Candidates without quality loss: the lens visibility mask (10.9 % hidden per eye on Quest 3, estimated 5–9 % GPU; the engine has a `ShadingRateSource`, so VRS may help), and the game's original DLSS 2.4.12, which cost ~0.6 ms per eye less than the installed 310.9.16 (owner's visual verdict needed).
+- Next GPU step (2026-12-20): take a PIX timing capture to get the cost of each pass. Candidates without quality loss: post-processing (49 % of GPU, e.g. the 0.83 ms per eye `ResampleDepthBuffer`, see the PIX capture), and the game's original DLSS 2.4.12, which cost ~0.6 ms per eye less than the installed 310.9.16 (owner's visual verdict needed).
 - In the battle save the game makes only 42–44 real pairs/s, below the 45 FG cap, so FG misses (10–18 discards per 5 s). Suggested to the owner: 80 Hz in Virtual Desktop (cap 40); result not yet measured.
 
 ## Code Style
