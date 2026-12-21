@@ -91,8 +91,10 @@ bool weaponWrist(const NativePlayerSample& p,uintptr_t anim,uintptr_t names,unsi
  Pose aim;if(!(lostLegacy()?lostLegacyHand(p,main,true,aim):firstPersonHand(main,true,aim)))return false;
  // Gun angle: held like a pistol, a controller's aim ray points above the
  // hand's natural line, so the owner had to tip the wrist forward to aim
- // level. Lower a one-handed sidearm's barrel (native +X pitch lowers +Z).
- if(controllerWeaponSlot(p,weapon)==0&&alphaSettings().pistolAimPitchDegrees!=0)
+ // level. Lower the barrel of a sidearm or long gun (native +X pitch lowers
+ // +Z). A two-handed long gun is then re-aimed along the controller line (or
+ // the virtual stock), so in practice this only tilts a one-handed hold.
+ if(const int slot=controllerWeaponSlot(p,weapon);(slot==0||slot==1)&&alphaSettings().pistolAimPitchDegrees!=0)
   aim.orientation=circlevr::normalize(aim.orientation*Quat::fromAxisAngle({1,0,0},alphaSettings().pistolAimPitchDegrees*.01745329252f));
  uintptr_t loc{},entries{};unsigned locCount{};
  if(!readField(weapon+0x1e0,loc)||!readField(loc+4,locCount)||!locCount||locCount>128||!readField(loc+8,entries))return false;
