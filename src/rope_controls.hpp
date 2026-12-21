@@ -1,6 +1,7 @@
 #pragma once
 #include "climb_input.hpp"
 #include "motion_mapping.hpp"
+#include <atomic>
 
 namespace thief {
 // Reserve rope deployment while the right hand retains an equipped firearm.
@@ -77,20 +78,23 @@ enum class GripRopeMode:uint8_t{None,Swing,Climb};
 inline float ropeGripValue(const hands::Hand& hand){return hand.profile==hands::Profile::Index?hand.squeezeForce:hand.squeeze;}
 inline float ropeGripPress(const hands::Hand& hand,const MotionMappingOptions& o){return hand.profile==hands::Profile::Index?o.indexForce:o.gripPress;}
 struct GripRopeInput {
- // aim: the weapon-hand grip asks for the native rope aim (sidearm). A grip
- // already held when the rope is caught keeps the swing until it is squeezed
- // again or the trigger is pulled. Climbing (grip and left trigger) goes first.
+ // aim: the weapon-hand grip asks for the native rope aim (sidearm). With a
+ // gun in that hand the held grip aims as soon as the rope is caught. Without
+ // one, a grip already held keeps the swing until it is squeezed again or the
+ // trigger is pulled. Climbing (grip and left trigger) goes first.
  struct Result {GripRopeMode mode{};bool jump{},aim{};};
- static constexpr uint64_t minimumHoldMs=150,jumpPulseMs=120,momentumMemoryMs=1500,speedWindowMs=50;
+ static constexpr uint64_t minimumHoldMs=150,jumpPulseMs=120,momentumMemoryMs=1500,speedWindowMs=50,aimExitMs=100;
  NativeObjectIdentity owner;uint64_t session{},epoch{};
  bool held{},climb{},aim{},aimArmed{},positionValid{};
  uint64_t heldSince{},jumpUntil{},fastUntil{},positionTick{};
  circlevr::Vec3 position{};
  bool jumping(uint64_t now)const{return jumpUntil&&now<jumpUntil;}
+ // freeRope: a free-hanging rope, including the native aim entered from it.
  // weaponGrip: the left grip holds a firearm (support grab); it has priority.
+ // gunInHand: the firearm is really in the weapon hand, not holstered.
  // view: the first-person eye in metres; it moves with the swing.
  Result update(bool enabled,bool freeRope,NativeObjectIdentity actor,const hands::Snapshot& sample,
-               const MotionMappingOptions& options,bool weaponGrip,bool viewValid,circlevr::Vec3 view,float minimumSpeed,uint64_t now){
+               const MotionMappingOptions& options,bool weaponGrip,bool viewValid,circlevr::Vec3 view,float minimumSpeed,uint64_t now,bool gunInHand=false){
   if(owner!=actor||session!=sample.session||epoch!=sample.bindingsEpoch){
    *this={};owner=actor;session=sample.session;epoch=sample.bindingsEpoch;
   }
@@ -100,7 +104,7 @@ struct GripRopeInput {
   const auto& weaponHand=sample.hands[1];const float weaponSqueeze=ropeGripValue(weaponHand);
   if(weaponHand.tracked&&std::isfinite(weaponSqueeze)){
    const float weaponPress=ropeGripPress(weaponHand,options);
-   if(weaponSqueeze<weaponPress*.65f||(std::isfinite(weaponHand.trigger)&&weaponHand.trigger>=.25f))aimArmed=true;
+   if(gunInHand||weaponSqueeze<weaponPress*.65f||(std::isfinite(weaponHand.trigger)&&weaponHand.trigger>=.25f))aimArmed=true;
    aim=aimArmed&&weaponSqueeze>=(aim?weaponPress*.65f:weaponPress);
   }else aim=false;
   if(jumpUntil){
@@ -131,7 +135,8 @@ struct GripRopeInput {
   if(held){
    held=false;
    if(freeRope&&now-heldSince>=minimumHoldMs&&now<fastUntil){
-    jumpUntil=now+jumpPulseMs;
+    // The native aim has to end before the rope accepts a jump.
+    jumpUntil=now+jumpPulseMs+(aim?aimExitMs:0);
     return {GripRopeMode::Swing,true,false};
    }
   }
@@ -141,32 +146,43 @@ struct GripRopeInput {
 // Off the rope, a fresh left-grip press throws the rope: native LB, held for
 // as long as the grip is. A weapon in hand has priority: wait briefly for the
 // support grab to latch onto it. A latched weapon grip never throws, and
-// reaching the weapon with a held grip releases the rope button. A grip held
-// into this context (e.g. still held after leaving a rope) needs a new press.
+// reaching the weapon with a held grip releases the rope button, unless the
+// native throw has begun: that press then belongs to the rope until released.
+// So does any grip held on a rope: the hand cannot support a weapon there. A
+// grip held into this context (e.g. after leaving a rope) needs a new press.
 struct GripRopeThrow {
- static constexpr uint64_t weaponDecisionMs=80;
- NativeObjectIdentity owner;uint64_t session{},epoch{},since{};
- bool down{},armed{},pending{},rope{};
+ static constexpr uint64_t weaponDecisionMs=80,nativeStartMs=120;
+ NativeObjectIdentity owner;uint64_t session{},epoch{},since{},issuedAt{};
+ bool down{},armed{},pending{},rope{},issued{},owned{};
  bool update(bool enabled,NativeObjectIdentity actor,const hands::Snapshot& sample,const MotionMappingOptions& options,
-             bool firearm,bool weaponGrip,uint64_t now){
+             bool firearm,bool weaponGrip,uint64_t now,bool nativeThrow=false,bool onRope=false){
   if(owner!=actor||session!=sample.session||epoch!=sample.bindingsEpoch){
    *this={};owner=actor;session=sample.session;epoch=sample.bindingsEpoch;
   }
   const auto& hand=sample.hands[0];const float squeeze=ropeGripValue(hand),press=ropeGripPress(hand,options);
   const bool fresh=sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100;
-  if(!actor.valid()||!fresh||!hand.tracked||!std::isfinite(squeeze)){down=armed=pending=rope=false;return false;}
+  if(!actor.valid()||!fresh||!hand.tracked||!std::isfinite(squeeze)){down=armed=pending=rope=issued=owned=false;return false;}
   down=squeeze>=(down?press*.65f:press);
-  if(!down){armed=true;pending=rope=false;return false;}
+  if(!down){armed=true;pending=rope=issued=owned=false;return false;}
+  if(onRope||(issued&&nativeThrow))owned=true;
   if(!enabled){armed=pending=rope=false;return false;}
-  if(armed){armed=false;since=now;pending=firearm;rope=!firearm;}
+  if(armed){armed=false;since=now;pending=firearm;if(!firearm)issue(now);}
   if(pending){
    if(weaponGrip)pending=false;
-   else if(now-since>=weaponDecisionMs){pending=false;rope=true;}
+   else if(now-since>=weaponDecisionMs){pending=false;issue(now);}
   }
-  if(weaponGrip)rope=false;
+  // The support grab can latch just as the throw starts: leave the native
+  // side time to report it before giving the grip back to the weapon.
+  if(weaponGrip&&!owned&&now-issuedAt>=nativeStartMs)rope=issued=false;
   return rope;
  }
+ void issue(uint64_t now){rope=issued=true;issuedAt=now;}
 };
+// Input thread to arm IK: the rope owns the left grip, so it is neither a
+// two-hand weapon hold nor the native aim that hold requests. Expires when the
+// gameplay input stops.
+inline std::atomic<uint64_t> ropeGripOwnedTick{};
+inline bool ropeOwnsLeftGrip(uint64_t now){const auto t=ropeGripOwnedTick.load(std::memory_order_relaxed);return t&&(now<t||now-t<=250);}
 // Reuse the mapper's Quest/Index thresholds, hysteresis and release gates.
 // Publish only the owned attachment's held swing modifier; no virtual key
 // remains latched after focus, tracking, actor or routing changes. With the

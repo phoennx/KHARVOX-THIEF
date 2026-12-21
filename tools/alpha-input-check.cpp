@@ -1599,10 +1599,10 @@ int main(int argc,char** argv){try{
  if(argc==2&&!strcmp(argv[1],"--grip-rope")){
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
    MotionMappingOptions options;
-   GripRopeInput rope;auto s=neutral(profile);uint64_t now=1000;circlevr::Vec3 eye{};bool weapon{};
+   GripRopeInput rope;auto s=neutral(profile);uint64_t now=1000;circlevr::Vec3 eye{};bool weapon{},gun{};
    // Each step is 20 ms; the eye moves at speed m/s along X.
    auto step=[&](float speed=0,bool enabled=true,bool freeRope=true,NativeObjectIdentity who={7,9}){
-    now+=20;s.tick=now;eye.x+=speed*.02f;return rope.update(enabled,freeRope,who,s,options,weapon,true,eye,1.5f,now);
+    now+=20;s.tick=now;eye.x+=speed*.02f;return rope.update(enabled,freeRope,who,s,options,weapon,true,eye,1.5f,now,gun);
    };
    auto trigger=[&](float v){s.hands[0].trigger=v;};
    auto grip=[&](float v){s.hands[0].squeeze=v;s.hands[0].squeezeForce=v*.3f;};
@@ -1678,12 +1678,20 @@ int main(int argc,char** argv){try{
    s.hands[1].trigger=1;require(step().aim,"the trigger with a held grip aims");
    s.hands[1].trigger=0;require(step().aim,"the aim stays until the grip is released");
    aimGrip(0);grip(0);require(!step().aim,"released weapon grip stops aiming");
+   // A gun already in the hand when the rope is caught is usable at once.
+   gun=true;aimGrip(1);grip(1);step(0,false);r=step();
+   require(r.aim&&r.mode==GripRopeMode::Swing,"a held gun aims as soon as the rope is caught");
+   for(int i=0;i<10;++i)step(5);
+   grip(0);r=step(5);require(r.jump&&!r.aim,"release while aiming ends the aim and jumps");
+   for(int i=0;i<8;++i)require(step(5).jump,"the jump outlasts the end of the native aim");
+   for(int i=0;i<4;++i)step();
+   require(!step().jump,"the longer jump pulse ends");gun=false;aimGrip(0);step();
   }
   // Throwing: a fresh left-grip press holds native LB; a weapon grip wins.
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
    MotionMappingOptions options;GripRopeThrow thrower;auto s=neutral(profile);uint64_t now=1000;
-   bool firearm{},weapon{};
-   auto step=[&](bool enabled=true,NativeObjectIdentity who={7,9}){now+=20;s.tick=now;return thrower.update(enabled,who,s,options,firearm,weapon,now);};
+   bool firearm{},weapon{},native{},onRope{};
+   auto step=[&](bool enabled=true,NativeObjectIdentity who={7,9}){now+=20;s.tick=now;return thrower.update(enabled,who,s,options,firearm,weapon,now,native,onRope);};
    auto grip=[&](float v){s.hands[0].squeeze=v;s.hands[0].squeezeForce=v*.3f;};
    require(!step(),"no grip, no throw");
    grip(1);require(step()&&step(),"fresh grip throws and holds LB, unarmed");
@@ -1695,8 +1703,20 @@ int main(int argc,char** argv){try{
    grip(0);step();
    firearm=true;grip(1);require(!step()&&!step()&&!step()&&!step(),"armed: wait for the weapon grab");
    require(step()&&step(),"armed, away from the weapon: the rope after the decision delay");
-   weapon=true;require(!step(),"reaching the weapon with a held grip releases LB");
+   weapon=true;for(int i=0;i<6;++i)step();
+   require(!step()&&!thrower.owned,"reaching the weapon with a held grip releases LB");
+   native=true;require(!step()&&!thrower.owned,"a cancelled throw cannot own the grip");native=false;
    grip(0);weapon=false;step();
+   // The support grab latches in the very poll that starts the throw.
+   grip(1);for(int i=0;i<5;++i)step();
+   weapon=true;require(step(),"a late weapon grab does not cut a starting throw");
+   native=true;require(step()&&thrower.owned,"a started throw owns the grip");native=false;
+   for(int i=0;i<10;++i)require(step()&&thrower.owned,"the weapon cannot take the grip back in flight");
+   onRope=true;require(!step(false)&&thrower.owned,"the rope keeps the grip, without LB");onRope=false;
+   require(!step()&&thrower.owned,"a grip held after the rope is still not the weapon's");
+   grip(0);step();require(!thrower.owned,"release ends the ownership");
+   grip(1);step();onRope=true;step(false);require(thrower.owned,"any left grip on a rope is the rope's");
+   grip(0);onRope=false;weapon=false;step();
    grip(1);step();weapon=true;
    for(int i=0;i<10;++i)require(!step(),"a weapon grab latched in the decision window never throws");
    grip(0);weapon=false;firearm=false;step();
