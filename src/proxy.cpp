@@ -20,6 +20,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <atomic>
+#include <algorithm>
 #include <d3d12sdklayers.h>
 #include <psapi.h>
 #include "game_hud.hpp"
@@ -65,12 +66,25 @@ void auditGraphicsHooks() {
  std::lock_guard lock(hookMutex);
  for(auto& [cell,prior]:originals)logf("hook audit cell=%p current=%p original=%p",cell,*cell,prior);
 }
+// Render, job and XR threads log while the game runs. Keep one append handle:
+// reopening the file for every line cost about 0.1 ms under this shared lock.
+// Every line still reaches the OS at once, so a crash loses nothing.
 void logf(const char* fmt,...) {
- std::lock_guard lock(logMutex); wchar_t path[32768]{};
- GetEnvironmentVariableW(L"THIEF_LOG",path,32768);
- if(!*path) return;
- FILE* f{}; _wfopen_s(&f,path,L"a"); if(!f)return;
- fprintf(f,"[%llu] ",GetTickCount64()); va_list args; va_start(args,fmt); vfprintf(f,fmt,args); va_end(args); fputc('\n',f); fclose(f);
+ static std::atomic<bool> disabled{};if(disabled.load(std::memory_order_relaxed))return;
+ char line[8192];
+ int size=snprintf(line,sizeof(line),"[%llu] ",GetTickCount64());
+ va_list args; va_start(args,fmt); const int body=vsnprintf(line+size,sizeof(line)-size-2,fmt,args); va_end(args);
+ if(body>0)size=std::min(size+body,int(sizeof(line))-3);
+ line[size++]='\r';line[size++]='\n';
+ std::lock_guard lock(logMutex);
+ static HANDLE file=INVALID_HANDLE_VALUE;
+ if(file==INVALID_HANDLE_VALUE){
+  static wchar_t path[32768]{};
+  if(!GetEnvironmentVariableW(L"THIEF_LOG",path,32768)||!*path){disabled=true;return;}
+  file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return; // Retried by the next line.
+ }
+ DWORD written{};WriteFile(file,line,DWORD(size),&written,nullptr);
 }
 static HMODULE realDxgi() { static HMODULE mod=[] { wchar_t p[MAX_PATH]; GetSystemDirectoryW(p,MAX_PATH); wcscat_s(p,L"\\dxgi.dll"); return LoadLibraryW(p); }(); return mod; }
 static void sampleMemoryBudget(ID3D12CommandQueue* queue){
