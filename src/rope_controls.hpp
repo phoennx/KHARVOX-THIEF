@@ -76,12 +76,27 @@ struct RopeInstantRelease {
 enum class GripRopeMode:uint8_t{None,Swing,Climb};
 inline float ropeGripValue(const hands::Hand& hand){return hand.profile==hands::Profile::Index?hand.squeezeForce:hand.squeeze;}
 inline float ropeGripPress(const hands::Hand& hand,const MotionMappingOptions& o){return hand.profile==hands::Profile::Index?o.indexForce:o.gripPress;}
+// Native rope aim leaves the rope state for EdgeAimNew while the player still
+// hangs on the rope. Entered straight from a rope, it stays the rope context;
+// otherwise the aim would drop there and alternate with the rope state.
+struct GripRopeContext {
+ NativeObjectIdentity owner;
+ bool update(bool enabled,std::string_view state,NativeObjectIdentity actor){
+  if(enabled&&actor.valid()){
+   if(attachedRope(state)){owner=actor;return true;}
+   if(owner==actor&&state==".?AVEdgeAimNew@Player@@")return true;
+  }
+  owner={};return false;
+ }
+};
 struct GripRopeInput {
- // aim: the weapon-hand grip asks for the native rope aim (sidearm).
+ // aim: the weapon-hand grip asks for the native rope aim (sidearm). A grip
+ // already held when the rope is caught keeps the swing until it is squeezed
+ // again or the trigger is pulled. Climbing (grip and left trigger) goes first.
  struct Result {GripRopeMode mode{};bool jump{},aim{};};
  static constexpr uint64_t minimumHoldMs=150,jumpPulseMs=120,momentumMemoryMs=1500,speedWindowMs=50;
  NativeObjectIdentity owner;uint64_t session{},epoch{};
- bool held{},climb{},aim{},positionValid{};
+ bool held{},climb{},aim{},aimArmed{},positionValid{};
  uint64_t heldSince{},jumpUntil{},fastUntil{},positionTick{};
  circlevr::Vec3 position{};
  bool jumping(uint64_t now)const{return jumpUntil&&now<jumpUntil;}
@@ -96,7 +111,11 @@ struct GripRopeInput {
   if(!enabled||!actor.valid()||!fresh){const auto keep=owner;const auto s=session,e=epoch;*this={};owner=keep;session=s;epoch=e;return {};}
   // Weapon hand (hand 1): a held grip aims the sidearm from the rope.
   const auto& weaponHand=sample.hands[1];const float weaponSqueeze=ropeGripValue(weaponHand);
-  aim=weaponHand.tracked&&std::isfinite(weaponSqueeze)&&weaponSqueeze>=(aim?ropeGripPress(weaponHand,options)*.65f:ropeGripPress(weaponHand,options));
+  if(weaponHand.tracked&&std::isfinite(weaponSqueeze)){
+   const float weaponPress=ropeGripPress(weaponHand,options);
+   if(weaponSqueeze<weaponPress*.65f||(std::isfinite(weaponHand.trigger)&&weaponHand.trigger>=.25f))aimArmed=true;
+   aim=aimArmed&&weaponSqueeze>=(aim?weaponPress*.65f:weaponPress);
+  }else aim=false;
   if(jumpUntil){
    // The pulse ends early once the native jump has left the rope state.
    if(now<jumpUntil&&freeRope)return {GripRopeMode::Swing,true,false};
@@ -119,7 +138,7 @@ struct GripRopeInput {
   if(pressed){
    if(!held)heldSince=now;
    held=true;
-   return {climb?GripRopeMode::Climb:GripRopeMode::Swing,false,aim};
+   return {climb?GripRopeMode::Climb:GripRopeMode::Swing,false,aim&&!climb};
   }
   climb=false;
   if(held){
