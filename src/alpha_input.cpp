@@ -120,6 +120,12 @@ struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{}
 GripRopeFrame updateGripRope(const NativePlayerSample& player,bool holdEnabled,bool throwEnabled,bool firearm,
  const hands::Snapshot& sample,const hands::Snapshot& physical,const MotionMappingOptions& options,uint64_t now){
  GripRopeFrame frame;frame.holdEnabled=holdEnabled;
+ // Only a weapon actually in the hand competes for the left grip; the
+ // selected weapon is still "active" while holstered on the back or hip.
+ if(firearm){
+  const auto weapon=activeControllerWeapon(player);
+  firearm=weapon&&controllerWeaponStartup(player).equipped()&&controllerWeaponHandAttached(player,weapon);
+ }
  // Free Climb grips hold ledges and overhead bars; they never throw a rope.
  if(alphaSettings().gestureTraversal&&(player.body==BodyContext::Climbing||!strcmp(player.state,".?AVOverHeadSwing@Player@@")))throwEnabled=false;
  frame.weaponGrip=firearm&&twoHandAim(player,physical);
@@ -131,9 +137,10 @@ GripRopeFrame updateGripRope(const NativePlayerSample& player,bool holdEnabled,b
  gripRopeOwnsRope=holdEnabled;
  static GripRopeMode previous{};static bool previousJump{},previousThrow{};static unsigned reports{};
  if((frame.hold.mode!=previous||frame.hold.jump!=previousJump||frame.thrown!=previousThrow)&&reports<300){++reports;
-  logf("ALPHA grip rope throw=%d mode=%s jump=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
+  logf("ALPHA grip rope throw=%d mode=%s jump=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu pressMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
    frame.thrown,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.weaponGrip,firearm,player.state,
-   now<gripRopeInput.fastUntil,gripRopeInput.heldSince&&now>=gripRopeInput.heldSince?now-gripRopeInput.heldSince:0ull);
+   now<gripRopeInput.fastUntil,gripRopeInput.heldSince&&now>=gripRopeInput.heldSince?now-gripRopeInput.heldSince:0ull,
+   gripRopeThrow.since&&now>=gripRopeThrow.since?now-gripRopeThrow.since:0ull);
  }
  previous=frame.hold.mode;previousJump=frame.hold.jump;previousThrow=frame.thrown;
  return frame;
