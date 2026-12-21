@@ -21,7 +21,9 @@ inline void finishDocumentAxes(XINPUT_GAMEPAD& pad,InputRoute route,SHORT pageX,
  pad.sThumbLY=route==InputRoute::DocumentText?scrollY:route==InputRoute::Document?journalY:0;
  pad.sThumbRX=route==InputRoute::JournalPages?journalX:0;pad.sThumbRY=0;
 }
-struct MotionMappingOptions {float deadzone{.18f},gripPress{.65f},indexForce{.2f};WORD leftGrip{XINPUT_GAMEPAD_LEFT_SHOULDER},rightGrip{XINPUT_GAMEPAD_RIGHT_SHOULDER};bool physicalMelee{true};};
+struct MotionMappingOptions {float deadzone{.18f},gripPress{.65f},indexForce{.2f};WORD leftGrip{XINPUT_GAMEPAD_LEFT_SHOULDER},rightGrip{XINPUT_GAMEPAD_RIGHT_SHOULDER};bool physicalMelee{true};
+ // False with the grip rope: the left grip, not LT, throws the rope (LB).
+ bool triggerThrowsRope{true};};
 struct MappedMotion {XINPUT_GAMEPAD pad{};std::array<bool,2> handsReady{},axesReady{},grips{};bool valid{},dpadLayer{},nextWeapon{},meleeArmed{},meleeChord{},contextInteract{},ropeTrigger{},ropePull{},focusDown{},unarmedTrigger{};};
 // Combat routing also covers unarmed Move/Crouch. Do not erase native LT
 // interactions there merely because weapon ADS is driven by support grip.
@@ -250,7 +252,7 @@ public:
      }
      if(!confirmedUnarmed||firearm||groundRope)triggerUnarmed=false;
      if(triggerPress[h]){if(triggerMark)p.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
-      else if(!nativeHands&&!triggerReservedForInteraction){p.wButtons|=XINPUT_GAMEPAD_LEFT_SHOULDER;result.ropeTrigger=true;}}
+      else if(!nativeHands&&!triggerReservedForInteraction&&o.triggerThrowsRope){p.wButtons|=XINPUT_GAMEPAD_LEFT_SHOULDER;result.ropeTrigger=true;}}
      // Preserve the established rope LB alias; native attachment/availability
      // checks still choose whether a rope action exists. Also deliver original
      // LT for authored unarmed interactions (e.g. pickpocket/steal). No melee

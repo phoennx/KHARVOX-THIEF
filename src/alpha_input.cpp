@@ -113,32 +113,42 @@ std::atomic<int> flatMouseSource{}; // 0 unknown, 1 raw, 2 cursor; never double 
 safetyhook::InlineHook* ropeActionQuery{};
 RopeSwingInput ropeSwingInput;std::mutex ropeSwingMutex;std::atomic<bool> ropeActionReady{};
 // Input thread only. Also read by applyCommunityTraversal in the same poll.
-TriggerRopeInput triggerRopeInput;bool triggerRopeHeld{};
-// The left trigger holds the rope: swing, add the left grip to climb, let go
-// of a free rope to jump forward. Off with a firearm in hand (LT aims then).
-TriggerRopeInput::Result updateTriggerRope(const NativePlayerSample& player,bool enabled,const hands::Snapshot& sample,
- const MotionMappingOptions& options,uint64_t now){
+GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
+// The left grip throws and holds the rope: swing with the stick, add the left
+// trigger to climb, let go of a free rope to jump forward. A firearm held by
+// the left grip (two-hand support) has priority over the rope.
+struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{},thrown{};};
+GripRopeFrame updateGripRope(const NativePlayerSample& player,bool holdEnabled,bool throwEnabled,bool firearm,
+ const hands::Snapshot& sample,const hands::Snapshot& physical,const MotionMappingOptions& options,uint64_t now){
+ GripRopeFrame frame;frame.holdEnabled=holdEnabled;
+ // Free Climb grips hold ledges and overhead bars; they never throw a rope.
+ if(alphaSettings().gestureTraversal&&(player.body==BodyContext::Climbing||!strcmp(player.state,".?AVOverHeadSwing@Player@@")))throwEnabled=false;
+ frame.weaponGrip=firearm&&twoHandAim(player,physical);
  circlevr::Pose view;
- const bool viewValid=enabled&&firstPersonView(player,view);
+ const bool viewValid=holdEnabled&&firstPersonView(player,view);
  const bool freeRope=!strcmp(player.state,".?AVFreeRope@Player@@");
- const auto result=triggerRopeInput.update(enabled,freeRope,playerIdentity(player),sample,options,viewValid,view.position,alphaSettings().ropeJumpSpeed,now);
- triggerRopeHeld=result.mode!=TriggerRopeMode::None;
- static TriggerRopeMode previous{};static bool previousJump{};static unsigned reports{};
- if((result.mode!=previous||result.jump!=previousJump)&&reports<200){++reports;
-  logf("ALPHA trigger rope mode=%s jump=%d state=%s recentSwing=%d heldMs=%llu; LT holds, LT+grip climbs, release on a free rope jumps forward",
-   result.mode==TriggerRopeMode::Climb?"climb":result.mode==TriggerRopeMode::Swing?"swing":"none",result.jump,player.state,
-   now<triggerRopeInput.fastUntil,triggerRopeInput.heldSince&&now>=triggerRopeInput.heldSince?now-triggerRopeInput.heldSince:0ull);
+ frame.hold=gripRopeInput.update(holdEnabled,freeRope,playerIdentity(player),sample,options,frame.weaponGrip,viewValid,view.position,alphaSettings().ropeJumpSpeed,now);
+ frame.thrown=gripRopeThrow.update(throwEnabled,playerIdentity(player),sample,options,firearm,frame.weaponGrip,now);
+ gripRopeOwnsRope=holdEnabled;
+ static GripRopeMode previous{};static bool previousJump{},previousThrow{};static unsigned reports{};
+ if((frame.hold.mode!=previous||frame.hold.jump!=previousJump||frame.thrown!=previousThrow)&&reports<300){++reports;
+  logf("ALPHA grip rope throw=%d mode=%s jump=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
+   frame.thrown,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.weaponGrip,firearm,player.state,
+   now<gripRopeInput.fastUntil,gripRopeInput.heldSince&&now>=gripRopeInput.heldSince?now-gripRopeInput.heldSince:0ull);
  }
- previous=result.mode;previousJump=result.jump;
- return result;
+ previous=frame.hold.mode;previousJump=frame.hold.jump;previousThrow=frame.thrown;
+ return frame;
 }
-// Applied last: nothing may restore the native LT (aim/climb) on the rope.
-void applyTriggerRope(XINPUT_GAMEPAD& out,bool enabled,const TriggerRopeInput::Result& rope){
- if(!enabled)return;
- out.bLeftTrigger=0;
+// Applied last, after the physical/VR merge and every LB/LT filter.
+void applyGripRope(XINPUT_GAMEPAD& out,const GripRopeFrame& frame,bool suppressLeft){
+ if(frame.thrown&&!suppressLeft)out.wButtons|=XINPUT_GAMEPAD_LEFT_SHOULDER;
+ if(!frame.holdEnabled)return;
+ // Native LT on the rope is its own climb modifier; the hook decides that.
+ // A two-hand weapon grip keeps LT, which is then its aim.
+ if(!frame.weaponGrip)out.bLeftTrigger=0;
  // Native jump from the rope uses the cached world direction of the stick,
  // which FreeRope already takes in the level VR view: forward = the view.
- if(rope.jump){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
+ if(frame.hold.jump){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
 }
 GroundRopePullInput ropePullInput;
 PitonGrip pitonGrip;std::mutex pitonMutex;
@@ -226,8 +236,8 @@ bool applyCommunityTraversal(const NativePlayerSample& player,const SceneSample&
    pad.sThumbLX=SHORT(std::clamp(axis,-1.f,1.f)*32767.f);
   frame.stick=wheel.stick;frame.tilt=wheel.tilt;
   frame.onWheel={wheel.grips[0].captured,wheel.grips[1].captured};
- }else if(attachedRope(player.state)&&ropeActionReady&&triggerRopeHeld){
-  climb={}; // The trigger rope's stick owns climbing while LT is held.
+ }else if(attachedRope(player.state)&&ropeActionReady&&gripRopeOwnsRope){
+  climb={}; // With the grip rope, the grip holds the rope and LT+stick climbs.
  }else if(attachedRope(player.state)&&ropeActionReady){
   const int stroke=climb.update(input.tick,{left.y,right.y},held,moving);
   if(stroke){frame.climbingRope=true;pad.sThumbLX=0;pad.sThumbLY=SHORT(stroke*28000);}
@@ -596,14 +606,14 @@ bool queryRopeAction(uintptr_t input,uint32_t action,bool option){
  const bool swing=firstPersonRopeSwingActive(player);
  const bool held=firstPersonRopeClimbHeld(player);
  const bool climb=held||ropeClimbAction(native,player.state,axes[0],axes[1],swing);
- // Flat keeps its accepted Q/W/S path. In VR the held left trigger (or,
- // with the trigger rope off, either grip) reserves the native fore/aft swing
- // axes; the trigger with the left grip selects native climbing instead.
+ // Flat keeps its accepted Q/W/S path. In VR the held left grip (or, with
+ // the grip rope off, either grip) reserves the native fore/aft swing axes;
+ // the left trigger with that grip selects native climbing instead.
  static std::atomic<int> previous{-1};static std::atomic<unsigned> reports{};
  const int mode=swing?2:held?3:int(climb);
  if(previous.exchange(mode)!=mode&&reports.fetch_add(1)<96)
   logf("ALPHA rope mode=%s climb=%d native=%d state=%s axes=(%.3f %.3f) caller=%llx; %s",swing?"swing":held?"trigger-climb":climb?"climb":"idle/side-swing",climb,native,player.state,axes[0],axes[1],reinterpret_cast<uintptr_t>(_ReturnAddress())-base,
-   alphaSettings().triggerRope?"LT swings, LT+left grip climbs":"either grip selects view-relative native swing");
+   alphaSettings().gripRope?"left grip swings, +LT climbs":"either grip selects view-relative native swing");
  return climb;
 }
 void installRopeAction(){
@@ -763,7 +773,8 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   }
   if(holdButtons.focus&&!nativeHands)xr.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
  };
- static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee};
+ static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee,
+  !(alphaSettings().gripRope&&!alphaFlatTestEnabled())};
  static const bool showMeleeHints=options.physicalMelee&&alphaFlag("THIEF_HUD",true);
  const auto physicalGrip=[&](const auto& h){
   return h.tracked&&(h.profile==hands::Profile::Index?h.squeezeForce>=options.indexForce*.65f:h.squeeze>=options.gripPress*.65f);
@@ -819,7 +830,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool ledge=route==InputRoute::Gameplay&&!strcmp(actor.state,".?AVEdge@Player@@");
   const bool meleeHint=showMeleeHints&&combat&&!nativeHands&&
    groundMeleeHintState(actor.state)&&sample.hands[0].tracked&&sample.hands[1].tracked;
-  const WORD face=publishControllerPromptContext(route,physical,now,attachedRope(actor.state)||groundRope,ledge,meleeHint,playerIdentity(actor),
+  const WORD face=publishControllerPromptContext(route,physical,now,attachedRope(actor.state)||groundRope||alphaSettings().gripRope,ledge,meleeHint,playerIdentity(actor),
    route==InputRoute::Gameplay&&!strcmp(actor.state,".?AVScript@Player@@"),false,swapHands);
   const bool cutscene=(route==InputRoute::Cinema||route==InputRoute::CinematicActions)&&scene.kind==NativeScene::Cutscene&&!scene.mainMenu&&!scene.loading&&!scene.document;
   const auto inputOwner=scene.lockpick.valid()?scene.lockpick:playerIdentity(actor);
@@ -887,13 +898,15 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    combat&&mapped.valid&&sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100,
    mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
   if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
-  const bool triggerRopeOn=alphaSettings().triggerRope&&!alphaFlatTestEnabled()&&vr&&ropeActionReady&&attachedRope(actor.state)&&
-   firstPersonActive()&&!firearm&&mapped.valid&&!mapped.dpadLayer;
-  const auto triggerRope=updateTriggerRope(actor,triggerRopeOn,sample,options,now);
+  const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&vr&&firstPersonActive()&&mapped.valid&&!mapped.dpadLayer;
+  const auto gripRope=updateGripRope(actor,gripRopeSetting&&ropeActionReady&&attachedRope(actor.state),
+   gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(actor.state)&&!groundRope&&!nativeHands&&
+   !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(actor)&&!manualCockingReserved(actor),
+   firearm,sample,physical,options,now);
   {std::lock_guard lock(ropeSwingMutex);
    ropePullInput.update(groundRope,actor.handle,actor.generation,sample,mapped);
    ropeSwingInput.update(vr&&ropeActionReady&&attachedRope(actor.state)&&firstPersonActive(),actor.state,actor.handle,actor.generation,sample,mapped,options,xr,now,
-    triggerRopeOn,triggerRope.mode);
+    gripRope.holdEnabled,gripRope.hold.mode);
   }
   updateRecenter(vr,mapped,xr);
   const bool firePriority=firearm&&(sample.hands[1].trigger>=.1f||out.bRightTrigger>25);
@@ -940,7 +953,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    vr&&mapped.valid&&!nativeHands&&!mapped.dpadLayer&&route!=InputRoute::Lockpick,groundRope,options);
   if(!manualClimb&&trackedMovement&&firstPersonPullUpButton(actor))out.wButtons|=XINPUT_GAMEPAD_A;
   publishSwimButtons(actor,sample,out,vr&&mapped.valid);
-  applyTriggerRope(out,triggerRopeOn,triggerRope);
+  applyGripRope(out,gripRope,cocking.suppressLeft);
   if(route==InputRoute::Lockpick){
    static NativeObjectIdentity reportedLock{};
    static uint64_t nextReport{};
@@ -1014,7 +1027,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   !scene.nativeMovieOverlay&&player.rootValid&&groundMeleeHintState(player.state)&&sample.hands[0].tracked&&sample.hands[1].tracked;
  const bool swordDuel=meleeButtonRoute(route)&&!scene.document&&!scene.loading&&equippedDuelSaber(player);
  const auto duelPhase=swordDuelPhase(owner,swordDuel,suspended);
- const WORD promptedFace=publishControllerPromptContext(route,physical,now,attachedRope(player.state)||groundRope,ledgeAction,meleeHint,owner,route==InputRoute::Gameplay&&std::string_view(player.state)==".?AVScript@Player@@",swordDuel,swapHands);
+ const WORD promptedFace=publishControllerPromptContext(route,physical,now,attachedRope(player.state)||groundRope||alphaSettings().gripRope,ledgeAction,meleeHint,owner,route==InputRoute::Gameplay&&std::string_view(player.state)==".?AVScript@Player@@",swordDuel,swapHands);
  const bool cutscene=(route==InputRoute::Cinema||route==InputRoute::CinematicActions)&&scene.kind==NativeScene::Cutscene&&!scene.mainMenu&&!scene.loading&&!scene.document;
  const bool carryingHeavy=combat&&heavyWeaponState(player.state);
  auto mapped=mapper.update(sample,route,options,now,firearm,attachedRope(player.state),groundRope,unarmedLT,nativeHands,owner,ledgeAction,promptedFace,cutscene,carryingHeavy,duelPhase,(keycard||portrait)&&unarmedLT);auto xr=mapped.pad;const bool valid=mapped.valid;
@@ -1055,10 +1068,13 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  // Physical ducking depends on the HMD, not on a controller remaining visible.
  freeCoverControls(player,sample,xr,gameplay&&!nativeHands);
  const bool ropeControls=gameplay&&ropeActionReady.load()&&attachedRope(player.state)&&firstPersonActive();
- const bool triggerRopeOn=alphaSettings().triggerRope&&!alphaFlatTestEnabled()&&ropeControls&&!firearm&&valid&&!mapped.dpadLayer;
- const auto triggerRope=updateTriggerRope(player,triggerRopeOn,sample,options,now);
+ const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&gameplay&&firstPersonActive()&&valid&&!mapped.dpadLayer&&!scene.document;
+ const auto gripRope=updateGripRope(player,gripRopeSetting&&ropeControls,
+  gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(player.state)&&!groundRope&&!nativeHands&&
+  !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(player)&&!manualCockingReserved(player),
+  firearm,sample,physical,options,now);
  {std::lock_guard lock(ropeSwingMutex);
-  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,triggerRopeOn,triggerRope.mode);
+  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,gripRope.holdEnabled,gripRope.hold.mode);
   ropePullInput.update(groundRope,player.handle,player.generation,sample,mapped);
  }
  const bool vehicle=route==InputRoute::Boat||route==InputRoute::Vehicle;
@@ -1180,7 +1196,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  const bool manualClimb=applyCommunityTraversal(player,scene,physical,out,gameplay&&valid&&!nativeHands&&!mapped.dpadLayer,groundRope,options);
  publishSwimButtons(player,sample,out,gameplay&&valid);
  if(!manualClimb&&gameplay&&valid&&firstPersonPullUpButton(player))out.wButtons|=XINPUT_GAMEPAD_A;
- applyTriggerRope(out,triggerRopeOn,triggerRope);
+ applyGripRope(out,gripRope,cocking.suppressLeft);
  static bool previousFocusDown{};static unsigned focusReports{};
  if(mapped.focusDown!=previousFocusDown&&focusReports<48){++focusReports;
   logf("ALPHA focus stick down held=%d nativeL3=%d route=%u state=%s; C/look/mark, journal remains left click",
@@ -1303,7 +1319,7 @@ bool firstPersonRopeSwingActive(const NativePlayerSample& p){
  return ropeSwingInput.active(p.handle,p.generation,sample,now);
 }
 bool firstPersonRopeClimbHeld(const NativePlayerSample& p){
- if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!alphaSettings().triggerRope||!ropeActionReady.load()||!attachedRope(p.state))return false;
+ if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!alphaSettings().gripRope||!ropeActionReady.load()||!attachedRope(p.state))return false;
  const auto sample=hands::latest();const auto now=GetTickCount64();
  std::lock_guard lock(ropeSwingMutex);
  return ropeSwingInput.climbing(p.handle,p.generation,sample,now);
