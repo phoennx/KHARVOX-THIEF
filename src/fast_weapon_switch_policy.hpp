@@ -14,6 +14,12 @@ inline bool fastSwitchCommit(NativeObjectIdentity owner,NativeObjectIdentity liv
   requested>=0&&requested<=1&&requested==nativeSlot&&requested!=current&&
   fastSwitchLoadout(loadout,current);
 }
+// Hold-grip weapons: the gun in hand changes only through the player's own
+// draw. A native switch from a gun in hand to the other inventory gun, such
+// as the automatic swap when the magazine and reserve run dry, is refused.
+inline bool refuseNativeWeaponSwap(bool holdGrip,const WeaponStartupSample& loadout,int current,int target,bool playerDraw){
+ return holdGrip&&!playerDraw&&loadout.equipped()&&(current==0||current==1)&&(target==0||target==1)&&target!=current;
+}
 // Instant holster: the native slot=-1 request with no target, for exactly the
 // gun the release bound, still equipped in a hand. No reload or other native
 // animation is cut short (modes 2 and 4 only), and the gun must be a slot gun.
