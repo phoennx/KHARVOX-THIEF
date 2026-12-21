@@ -59,10 +59,7 @@ template<class Api> class PerformanceOverlay {
   }
   if(stereo&&sourceWidth){sprintf_s(lines[8],"Native %ux%u -> XR %ux%u / eye",sourceWidth,sourceHeight,xrWidth,xrHeight);sprintf_s(lines[12],"TAA %s | FG off | XR density %.0f %%",nativePerEyeTaaEnabled()?"on":"off",100*thief::alphaNumber("THIEF_RENDER_SCALE",1,.5f,1.5f));}
   if(stereo&&dlss)sprintf_s(lines[12],"DLSS input %ux%u | FG off | XR %.0f %%",inputWidth,inputHeight,100*thief::alphaNumber("THIEF_RENDER_SCALE",1,.5f,1.5f));
-  if(stereo&&GetTickCount64()-render.gpuUpdated<5000){
-   if(render.gpuSpan>0&&render.gpuPost>0)sprintf_s(lines[11],"GPU %.2f ms/pair | post %.2f (%.0f%%) DLSS %.2f",render.gpuSpan,render.gpuPost,100*render.gpuPost/render.gpuSpan,render.gpuDlss);
-   else sprintf_s(lines[11],"GPU batch timestamps    %6.2f ms / pair",render.gpuBatches);
-  }
+  if(stereo&&GetTickCount64()-render.gpuUpdated<5000)sprintf_s(lines[11],"GPU batch timestamps    %6.2f ms / pair",render.gpuBatches);
   sprintf_s(lines[9],"CPU times include waits; GPU spans include dependencies.");
   sprintf_s(lines[10],"Fresh pairs exclude repeats and runtime reprojection.");
   if(thief::frameGenerationRequested()){

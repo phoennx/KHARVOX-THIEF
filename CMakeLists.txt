@@ -178,7 +178,7 @@ target_include_directories(thief-vr-presence-check PRIVATE src third_party/circl
 target_sources(dxgi PRIVATE src/eye_projection_policy.cpp)
 target_sources(dxgi PRIVATE src/frame_generation.cpp src/frame_generation_inputs.cpp src/display_pacing.cpp)
 target_link_libraries(dxgi PRIVATE thief_framegen)
-target_sources(dxgi PRIVATE src/gpu_performance.cpp src/render_post_timing.cpp src/vr_motion_blur.cpp)
+target_sources(dxgi PRIVATE src/gpu_performance.cpp src/vr_motion_blur.cpp)
 target_sources(dxgi PRIVATE src/gameplay_observer.cpp)
 target_sources(dxgi PRIVATE src/combat_control.cpp src/manual_reload.cpp src/manual_cocking.cpp src/native_reload_part.cpp src/laser_sight.cpp src/weapon_grip.cpp src/finger_gesture.cpp src/native_hand_action.cpp src/melee_pose.cpp)
 target_sources(dxgi PRIVATE src/fast_weapon_switch.cpp)
