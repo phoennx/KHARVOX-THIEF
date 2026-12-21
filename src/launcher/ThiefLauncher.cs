@@ -122,7 +122,7 @@ sealed class Launcher : Window {
         Bool(movement,"manual_climbing","Free Climb (experimental)",
             "Use grips to hold ledges. Reach to traverse, push down to climb up and release both grips to drop. Also enables arm jumps, bar swings, rope pulls, swimming and motion steering in Full VR.");
         Bool(movement,"grip_rope","Grip rope",
-            "Squeeze the left grip to throw the rope and keep holding it to swing with the stick. Also hold the left trigger to climb up or down with the stick. Release the grip while swinging on a hanging rope to jump forward. A weapon you grip with the left hand takes priority.");
+            "Squeeze the left grip to throw the rope and keep holding it to swing with the stick. Also hold the left trigger to climb up or down with the stick. Release the grip while swinging on a hanging rope to jump forward. Squeeze the right grip on a rope to aim your pistol. A weapon you grip with the left hand takes priority.");
         ChoiceField(movement,"crouch_mode","Crouch button",new[]{new Choice("hold","Hold"),new Choice("toggle","Toggle")},
             "Hold to crouch or press once to toggle.");
         Bool(movement,"physical_crouch","Physical crouch",

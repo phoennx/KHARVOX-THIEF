@@ -1662,6 +1662,17 @@ int main(int argc,char** argv){try{
    s.bindingsEpoch++;grip(0);require(!step(5).jump,"profile change cannot inherit the hold");
    grip(std::numeric_limits<float>::quiet_NaN());require(step().mode==GripRopeMode::None,"invalid grip clears");
    grip(0);
+   // Weapon hand: a held grip aims the sidearm, with or without the rope grip.
+   auto aimGrip=[&](float v){s.hands[1].squeeze=v;s.hands[1].squeezeForce=v*.3f;};
+   step();require(!step().aim,"no weapon grip, no aim");
+   aimGrip(1);r=step();require(r.aim&&r.mode==GripRopeMode::None,"weapon grip aims while hanging");
+   grip(1);r=step();require(r.aim&&r.mode==GripRopeMode::Swing,"aim and rope hold together");
+   aimGrip(.5f);require(step().aim,"weapon grip hysteresis keeps the aim");
+   s.hands[1].tracked=false;require(!step().aim,"lost weapon hand stops aiming");s.hands[1].tracked=true;
+   require(!step().aim,"half-held grip does not aim after tracking loss");
+   aimGrip(1);require(step().aim,"tracked weapon grip aims again");
+   require(!step(0,false).aim,"no aim off the rope");
+   aimGrip(0);grip(0);require(!step().aim,"released weapon grip stops aiming");
   }
   // Throwing: a fresh left-grip press holds native LB; a weapon grip wins.
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
@@ -1722,8 +1733,23 @@ int main(int argc,char** argv){try{
    require(!swing.active(7,9,s,now)&&swing.climbing(7,9,s,now),"grip and trigger climb");
    require(!swing.climbing(8,9,s,now)&&!swing.climbing(7,9,s,now+101),"other actor or stale input cannot climb");
    s.hands[0].tracked=false;require(!swing.climbing(7,9,s,now)&&!swing.active(7,9,s,now),"lost left hand releases the rope mode");
+   s.hands[0].tracked=true;
+   s.tick=now+=16;{auto mapped=mapper.update(s,InputRoute::Gameplay,options,now,false,true);auto pad2=mapped.pad;
+    swing.update(true,state,7,9,s,mapped,options,pad2,now,true,GripRopeMode::None,true);}
+   require(swing.aiming(7,9,s,now)&&!swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"aim alone is published for the hook");
+   require(!swing.aiming(8,9,s,now)&&!swing.aiming(7,9,s,now+101),"other actor or stale input cannot aim");
+   require(!ropeClimbAction(false,state,0,0,false),"aim (native LT ignored) is not a climb");
   }
-  puts("Grip rope: grip throw with weapon priority, hold/swing, trigger climb, forward jump on release with recent swing speed, and loss gates passed (offline only).");return 0;
+  {
+   RopeInstantRelease release;
+   require(!release.dropSignal(5,3,1000),"native signal is kept without an instant release");
+   release.released(5,1000);
+   require(!release.dropSignal(6,3,1100),"another controller keeps its signal");
+   require(!release.dropSignal(5,2,1200),"a new throw keeps its signal");
+   require(release.dropSignal(5,3,1300)&&!release.dropSignal(5,3,1301),"exactly one late signal is dropped");
+   release.released(5,2000);require(!release.dropSignal(5,0,3500),"an old release drops nothing");
+  }
+  puts("Grip rope: grip throw with weapon priority, hold/swing, trigger climb, weapon-grip rope aim, forward jump on release with recent swing speed, and loss gates passed (offline only).");return 0;
  }
  if(argc==2&&!strcmp(argv[1],"--rope-swing")){
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index})for(const char* state:{".?AVFreeRope@Player@@",".?AVWallRope@Player@@"}){
