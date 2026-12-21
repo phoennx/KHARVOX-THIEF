@@ -1193,6 +1193,12 @@ NativeObjectIdentity holsteringWeaponForPlayer(const NativePlayerSample& p){
     now<weaponCycle.tick||now-weaponCycle.tick>1800)return {};
  return weaponCycle.delivery.holsterWeapon;
 }
+bool controllerWeaponDrawPending(const NativePlayerSample& p,int slot){
+ std::lock_guard lock(weaponCycleMutex);
+ const auto now=GetTickCount64();
+ return weaponCycle.pending&&!weaponCycle.delivery.holstering()&&weaponCycle.target==slot&&
+  weaponCycle.owner.matches(p.handle,p.generation)&&now>=weaponCycle.tick&&now-weaponCycle.tick<=5000;
+}
 bool processControllerWeaponChoice(const NativePlayerSample& p){
  // Native Draw may drain its action queue by calling WeaponControl::Update
  // recursively. Original code must still run, but never issue another mod

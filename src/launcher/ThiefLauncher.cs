@@ -148,8 +148,8 @@ sealed class Launcher : Window {
             "On by default. In Full VR, shows the weapon laser when you grip the weapon with both hands. In 3D Cinema Game, the laser is always enabled.");
         Bool(input,"one_hand_laser","One-handed laser",
             "In Full VR, also shows the Gun Laser while you hold the weapon with one hand.");
-        Number(input,"pistol_aim_pitch_degrees","Pistol angle (degrees)",-30,45,
-            "Tilts a one-handed pistol's barrel down from the controller's pointing direction. Raise it if you have to tip your wrist forward to aim level.");
+        Number(input,"pistol_aim_pitch_degrees","Gun angle (degrees)",-30,45,
+            "Tilts the barrel of a pistol, or of a long gun held in one hand, down from the controller's pointing direction. Raise it if you have to tip your wrist forward to aim level.");
         Bool(input,"virtual_gunstock","Virtual gunstock",
             "Steadies a two-handed long gun held near your shoulder.");
         Bool(input,"manual_reload","Manual reload",

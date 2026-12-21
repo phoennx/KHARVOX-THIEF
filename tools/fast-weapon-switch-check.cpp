@@ -35,6 +35,19 @@ int main(){try{
   for(int current:{-2,-1,3,20})check(!fastHolsterCommit(actor,actor,old,-1,true,gun,current),"only an inventory slot gun");
   gun.attached=false;check(!fastHolsterCommit(actor,actor,old,-1,true,gun,1),"unsettled hand binding");
  }
+ {
+  WeaponStartupSample gun{true,2,1,old,true};
+  check(refuseNativeWeaponSwap(true,gun,0,1,false),"empty pistol does not swap to the rifle");
+  check(refuseNativeWeaponSwap(true,gun,1,0,false),"empty rifle does not swap to the pistol");
+  gun.mode=3;check(refuseNativeWeaponSwap(true,gun,0,1,false),"refused while firing too");
+  gun.mode=2;
+  check(!refuseNativeWeaponSwap(true,gun,0,1,true),"the player's own draw still switches");
+  check(!refuseNativeWeaponSwap(false,gun,0,1,false),"native swap kept without hold-grip");
+  check(!refuseNativeWeaponSwap(true,gun,0,0,false)&&!refuseNativeWeaponSwap(true,gun,0,-1,false),"same slot and holster untouched");
+  for(int target:{2,5,16})check(!refuseNativeWeaponSwap(true,gun,0,target,false),"special props untouched");
+  check(!refuseNativeWeaponSwap(true,gun,-1,1,false),"no gun slot in hand");
+  gun.mode=0;gun.weapon={};gun.attached=false;check(!refuseNativeWeaponSwap(true,gun,-1,1,false),"draw from empty hands untouched");
+ }
  for(bool pending:{false,true}){
   ManualReloadPolicy p;ManualReloadKey a{{actor,1},old,4,5};
   p.controls(a,true,false,false,true,100);check(p.controls(a,true,true,true,true,110),"magazine picked up");

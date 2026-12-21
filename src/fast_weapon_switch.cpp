@@ -47,9 +47,27 @@ void instantHolster(safetyhook::Context& c,Request& r){
  logf("ALPHA instant holster previous=%d selected=%d mode=%u; native permissions retained, no holster animation",current,selected,after.mode);
  c.rip=image()+gameRva(0x101879f,0x10a393f);
 }
+void guardNativeSwap(safetyhook::Context& c){
+ // Not a mod request. With hold-grip weapons the empty-gun auto swap (and any
+ // other native swap to the other gun) would put a gun in the hand the player
+ // did not reach for. R12 is the requested slot, R13 its validated object.
+ if(!alphaSettings().holdGripWeapons||alphaFlatTestEnabled()||!firstPersonActive()||!c.r13)return;
+ const int target=int(c.r12);if(target!=0&&target!=1)return;
+ const auto scene=observeScene();if(scene.kind!=NativeScene::GameplayCandidate)return;
+ const auto p=observeNativePlayer(scene.manager);
+ if(!p.player||!p.weapon||p.weapon!=c.rsi||ptr(p.weapon+0x108)!=p.player)return;
+ int current=-2;if(!readField(p.weapon+0x120,current))return;
+ const auto loadout=controllerWeaponStartup(p);
+ if(!refuseNativeWeaponSwap(true,loadout,current,target,controllerWeaponDrawPending(p,target)))return;
+ static std::atomic<uint64_t> lastReport{};const auto now=GetTickCount64();auto last=lastReport.load();
+ if(now-last>=1000&&lastReport.compare_exchange_strong(last,now))
+  logf("ALPHA native weapon swap refused target=%d current=%d mode=%u; hold-grip keeps the gun in hand",target,current,loadout.mode);
+ c.rip=image()+gameRva(0x1018437,0x10a35d7); // native false + original stack epilogue
+}
 void validatedSwitch(safetyhook::Context& c){
  auto* r=request;
- if(!r||r->inside||r->committed||c.rsi!=r->player.weapon)return;
+ if(!r){guardNativeSwap(c);return;}
+ if(r->inside||r->committed||c.rsi!=r->player.weapon)return;
  if(r->slot<0){instantHolster(c,*r);return;}
  // 1017b7a is AFTER SwitchToWeapon's script/action restrictions, inventory
  // lookup and missing-target refusal, but BEFORE the animation factories.
