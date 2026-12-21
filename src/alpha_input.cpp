@@ -112,6 +112,34 @@ std::mutex flatCursorMutex;POINT flatCursor{};bool flatCursorKnown{};
 std::atomic<int> flatMouseSource{}; // 0 unknown, 1 raw, 2 cursor; never double count.
 safetyhook::InlineHook* ropeActionQuery{};
 RopeSwingInput ropeSwingInput;std::mutex ropeSwingMutex;std::atomic<bool> ropeActionReady{};
+// Input thread only. Also read by applyCommunityTraversal in the same poll.
+TriggerRopeInput triggerRopeInput;bool triggerRopeHeld{};
+// The left trigger holds the rope: swing, add the left grip to climb, let go
+// of a free rope to jump forward. Off with a firearm in hand (LT aims then).
+TriggerRopeInput::Result updateTriggerRope(const NativePlayerSample& player,bool enabled,const hands::Snapshot& sample,
+ const MotionMappingOptions& options,uint64_t now){
+ circlevr::Pose view;
+ const bool viewValid=enabled&&firstPersonView(player,view);
+ const bool freeRope=!strcmp(player.state,".?AVFreeRope@Player@@");
+ const auto result=triggerRopeInput.update(enabled,freeRope,playerIdentity(player),sample,options,viewValid,view.position,alphaSettings().ropeJumpSpeed,now);
+ triggerRopeHeld=result.mode!=TriggerRopeMode::None;
+ static TriggerRopeMode previous{};static bool previousJump{};static unsigned reports{};
+ if((result.mode!=previous||result.jump!=previousJump)&&reports<200){++reports;
+  logf("ALPHA trigger rope mode=%s jump=%d state=%s recentSwing=%d heldMs=%llu; LT holds, LT+grip climbs, release on a free rope jumps forward",
+   result.mode==TriggerRopeMode::Climb?"climb":result.mode==TriggerRopeMode::Swing?"swing":"none",result.jump,player.state,
+   now<triggerRopeInput.fastUntil,triggerRopeInput.heldSince&&now>=triggerRopeInput.heldSince?now-triggerRopeInput.heldSince:0ull);
+ }
+ previous=result.mode;previousJump=result.jump;
+ return result;
+}
+// Applied last: nothing may restore the native LT (aim/climb) on the rope.
+void applyTriggerRope(XINPUT_GAMEPAD& out,bool enabled,const TriggerRopeInput::Result& rope){
+ if(!enabled)return;
+ out.bLeftTrigger=0;
+ // Native jump from the rope uses the cached world direction of the stick,
+ // which FreeRope already takes in the level VR view: forward = the view.
+ if(rope.jump){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
+}
 GroundRopePullInput ropePullInput;
 PitonGrip pitonGrip;std::mutex pitonMutex;
 using ActionBlocked=bool(*)(uintptr_t,uint32_t);
@@ -198,6 +226,8 @@ bool applyCommunityTraversal(const NativePlayerSample& player,const SceneSample&
    pad.sThumbLX=SHORT(std::clamp(axis,-1.f,1.f)*32767.f);
   frame.stick=wheel.stick;frame.tilt=wheel.tilt;
   frame.onWheel={wheel.grips[0].captured,wheel.grips[1].captured};
+ }else if(attachedRope(player.state)&&ropeActionReady&&triggerRopeHeld){
+  climb={}; // The trigger rope's stick owns climbing while LT is held.
  }else if(attachedRope(player.state)&&ropeActionReady){
   const int stroke=climb.update(input.tick,{left.y,right.y},held,moving);
   if(stroke){frame.climbingRope=true;pad.sThumbLX=0;pad.sThumbLY=SHORT(stroke*28000);}
@@ -564,13 +594,16 @@ bool queryRopeAction(uintptr_t input,uint32_t action,bool option){
  if(!readField(player.player+gameRva(0x3758,0x39b8),index)||index<0||index>3||!readField(base+gameRva(0x3e362a8,0x3fe1088),system)||!system||
     input!=system+0xdb0+uintptr_t(index)*0xbf0||!readMemory(player.player+gameRva(0x3768,0x39c8),axes,sizeof(axes)))return native;
  const bool swing=firstPersonRopeSwingActive(player);
- const bool climb=ropeClimbAction(native,player.state,axes[0],axes[1],swing);
- // Flat keeps its accepted Q/W/S path. In VR either grip reserves the
- // native fore/aft swing axes for as long as held, even if LT is also held.
+ const bool held=firstPersonRopeClimbHeld(player);
+ const bool climb=held||ropeClimbAction(native,player.state,axes[0],axes[1],swing);
+ // Flat keeps its accepted Q/W/S path. In VR the held left trigger (or,
+ // with the trigger rope off, either grip) reserves the native fore/aft swing
+ // axes; the trigger with the left grip selects native climbing instead.
  static std::atomic<int> previous{-1};static std::atomic<unsigned> reports{};
- const int mode=swing?2:int(climb);
+ const int mode=swing?2:held?3:int(climb);
  if(previous.exchange(mode)!=mode&&reports.fetch_add(1)<96)
-  logf("ALPHA rope mode=%s climb=%d native=%d state=%s axes=(%.3f %.3f) caller=%llx; either grip selects view-relative native swing",swing?"grip-swing":climb?"climb":"idle/side-swing",climb,native,player.state,axes[0],axes[1],reinterpret_cast<uintptr_t>(_ReturnAddress())-base);
+  logf("ALPHA rope mode=%s climb=%d native=%d state=%s axes=(%.3f %.3f) caller=%llx; %s",swing?"swing":held?"trigger-climb":climb?"climb":"idle/side-swing",climb,native,player.state,axes[0],axes[1],reinterpret_cast<uintptr_t>(_ReturnAddress())-base,
+   alphaSettings().triggerRope?"LT swings, LT+left grip climbs":"either grip selects view-relative native swing");
  return climb;
 }
 void installRopeAction(){
@@ -854,9 +887,13 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    combat&&mapped.valid&&sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100,
    mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
   if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
+  const bool triggerRopeOn=alphaSettings().triggerRope&&!alphaFlatTestEnabled()&&vr&&ropeActionReady&&attachedRope(actor.state)&&
+   firstPersonActive()&&!firearm&&mapped.valid&&!mapped.dpadLayer;
+  const auto triggerRope=updateTriggerRope(actor,triggerRopeOn,sample,options,now);
   {std::lock_guard lock(ropeSwingMutex);
    ropePullInput.update(groundRope,actor.handle,actor.generation,sample,mapped);
-   ropeSwingInput.update(vr&&ropeActionReady&&attachedRope(actor.state)&&firstPersonActive(),actor.state,actor.handle,actor.generation,sample,mapped,options,xr,now);
+   ropeSwingInput.update(vr&&ropeActionReady&&attachedRope(actor.state)&&firstPersonActive(),actor.state,actor.handle,actor.generation,sample,mapped,options,xr,now,
+    triggerRopeOn,triggerRope.mode);
   }
   updateRecenter(vr,mapped,xr);
   const bool firePriority=firearm&&(sample.hands[1].trigger>=.1f||out.bRightTrigger>25);
@@ -903,6 +940,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    vr&&mapped.valid&&!nativeHands&&!mapped.dpadLayer&&route!=InputRoute::Lockpick,groundRope,options);
   if(!manualClimb&&trackedMovement&&firstPersonPullUpButton(actor))out.wButtons|=XINPUT_GAMEPAD_A;
   publishSwimButtons(actor,sample,out,vr&&mapped.valid);
+  applyTriggerRope(out,triggerRopeOn,triggerRope);
   if(route==InputRoute::Lockpick){
    static NativeObjectIdentity reportedLock{};
    static uint64_t nextReport{};
@@ -1017,8 +1055,10 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  // Physical ducking depends on the HMD, not on a controller remaining visible.
  freeCoverControls(player,sample,xr,gameplay&&!nativeHands);
  const bool ropeControls=gameplay&&ropeActionReady.load()&&attachedRope(player.state)&&firstPersonActive();
+ const bool triggerRopeOn=alphaSettings().triggerRope&&!alphaFlatTestEnabled()&&ropeControls&&!firearm&&valid&&!mapped.dpadLayer;
+ const auto triggerRope=updateTriggerRope(player,triggerRopeOn,sample,options,now);
  {std::lock_guard lock(ropeSwingMutex);
-  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now);
+  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,triggerRopeOn,triggerRope.mode);
   ropePullInput.update(groundRope,player.handle,player.generation,sample,mapped);
  }
  const bool vehicle=route==InputRoute::Boat||route==InputRoute::Vehicle;
@@ -1140,6 +1180,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  const bool manualClimb=applyCommunityTraversal(player,scene,physical,out,gameplay&&valid&&!nativeHands&&!mapped.dpadLayer,groundRope,options);
  publishSwimButtons(player,sample,out,gameplay&&valid);
  if(!manualClimb&&gameplay&&valid&&firstPersonPullUpButton(player))out.wButtons|=XINPUT_GAMEPAD_A;
+ applyTriggerRope(out,triggerRopeOn,triggerRope);
  static bool previousFocusDown{};static unsigned focusReports{};
  if(mapped.focusDown!=previousFocusDown&&focusReports<48){++focusReports;
   logf("ALPHA focus stick down held=%d nativeL3=%d route=%u state=%s; C/look/mark, journal remains left click",
@@ -1260,6 +1301,12 @@ bool firstPersonRopeSwingActive(const NativePlayerSample& p){
  if(frame.climbingRope&&frame.owner==playerInputIdentity(p,firstPersonRecenterSerial()))return false;
  std::lock_guard lock(ropeSwingMutex);
  return ropeSwingInput.active(p.handle,p.generation,sample,now);
+}
+bool firstPersonRopeClimbHeld(const NativePlayerSample& p){
+ if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!alphaSettings().triggerRope||!ropeActionReady.load()||!attachedRope(p.state))return false;
+ const auto sample=hands::latest();const auto now=GetTickCount64();
+ std::lock_guard lock(ropeSwingMutex);
+ return ropeSwingInput.climbing(p.handle,p.generation,sample,now);
 }
 bool firstPersonRopePullActive(const NativePlayerSample& p){
  if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!groundRopeAttached(p))return false;
