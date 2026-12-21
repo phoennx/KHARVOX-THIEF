@@ -458,19 +458,28 @@ bool firstPersonView(const NativePlayerSample& player,Pose& view,bool movementBa
 }
 void setFirstPersonClimbInputReady(bool ready){nativeClimbReady=ready;}
 void setFirstPersonRopeFacingReady(bool ready){nativeRopeFacingReady=ready;}
-bool firstPersonRopeOrientation(const NativePlayerSample& p,Quat& orientation){
- if(!nativeRopeFacingReady||alphaFlatTestEnabled()||!alphaSettings().firstPerson||
-    strcmp(p.state,".?AVFreeRope@Player@@"))return false;
+namespace {
+bool traversalViewOrientation(const NativePlayerSample& p,BodyContext body,Quat& orientation){
+ if(alphaFlatTestEnabled()||!alphaSettings().firstPerson)return false;
  const auto sample=hands::latest();const auto now=GetTickCount64();
  if(!sample.focused||!sample.headTracked||!sample.tick||now<sample.tick||now-sample.tick>100)return false;
  std::lock_guard lock(rigMutex);
- if(!fresh()||rig.body!=BodyContext::Rope||p.body!=BodyContext::Rope||rig.owner!=p.handle||rig.generation!=p.generation||
+ if(!fresh()||rig.body!=body||p.body!=body||rig.owner!=p.handle||rig.generation!=p.generation||
     sample.session!=rig.inputSession)return false;
  // Same simulation head/reference and current stick turn as the ground motor.
  // Do not use an individual eye or a newer asynchronous render prediction.
  const auto q=yaw(rig.baseYaw+rig.turn.artificialYaw)*xrToNative(circlevr::conjugate(yaw(rig.referenceYaw))*rig.head.orientation);
- orientation=yaw(heading(q,heading(rig.cameraRotation,rig.baseYaw+rig.turn.artificialYaw)));
+ // A slide still eases its entry alignment: steer where the view will settle.
+ const float pending=body==BodyContext::Sliding?rig.traversal.remaining:0.f;
+ orientation=yaw(heading(q,heading(rig.cameraRotation,rig.baseYaw+rig.turn.artificialYaw))+pending);
  return true;
+}
+}
+bool firstPersonRopeOrientation(const NativePlayerSample& p,Quat& orientation){
+ return nativeRopeFacingReady&&!strcmp(p.state,".?AVFreeRope@Player@@")&&traversalViewOrientation(p,BodyContext::Rope,orientation);
+}
+bool firstPersonSlideOrientation(const NativePlayerSample& p,Quat& orientation){
+ return traversalViewOrientation(p,BodyContext::Sliding,orientation);
 }
 void firstPersonCoverCornerControls(const NativePlayerSample& p,const hands::Snapshot& sample,XINPUT_GAMEPAD& pad,bool enabled){
  std::lock_guard lock(rigMutex);const auto now=GetTickCount64();CoverStateSample cover;
@@ -959,8 +968,11 @@ bool applyFirstPersonCamera(const NativePlayerSample& player,const SceneSample& 
  // already made before the body follows it, just as for an opposite-ledge jump.
  // FreeRope now follows the view, including idle HMD/stick turns. Feeding its
  // yaw back into the view would double the turn (or create a catch-up loop).
- // Wall ropes, slides and takeoff retain their native traversal follow.
- const bool lookCredit=drivenRope||ledgeJump||((ropeNeck||attachedVrTurn)&&following);
+ // Wall ropes and takeoff retain their native traversal follow. The gaze steers
+ // a slide: the body catching up with it must not turn the view any further,
+ // while a bend of the slope itself still carries the view.
+ const bool gazeSlide=player.body==BodyContext::Sliding&&!alphaFlatTestEnabled();
+ const bool lookCredit=drivenRope||ledgeJump||((ropeNeck||attachedVrTurn||gazeSlide)&&following);
  const float traversalDelta=rig.traversal.update(traversalView,bodyHeadingValid,bodyYaw,viewYaw,now,followTraversalBody,.16f,360.f,lookCredit);
  if(traversalDelta!=0){
   rig.baseYaw+=traversalDelta;

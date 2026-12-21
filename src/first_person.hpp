@@ -39,6 +39,8 @@ bool firstPersonRopePullActive(const NativePlayerSample&);
 // Free-hanging rope: one level VR basis for the motor and its native facing.
 void setFirstPersonRopeFacingReady(bool ready);
 bool firstPersonRopeOrientation(const NativePlayerSample&,circlevr::Quat&);
+// Level view heading that steers a native slide (gravel, mud).
+bool firstPersonSlideOrientation(const NativePlayerSample&,circlevr::Quat&);
 // Deliberate forward + cover button at an offered corner uses the authored
 // model direction. The native selector still owns clearance and transitions.
 void firstPersonCoverCornerControls(const NativePlayerSample&,const hands::Snapshot&,XINPUT_GAMEPAD&,bool enabled);

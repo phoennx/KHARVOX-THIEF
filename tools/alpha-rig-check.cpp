@@ -560,6 +560,38 @@ int main(int argc,char** argv){
    apply(".?AVFreeRope@Player@@");setFirstPersonRopeFacingReady(false);require(!firstPersonRopeOrientation(p,wanted),"failed hook installation leaves original route");
    puts("Free rope: idle HMD/stick facing, wrap/pitch/roll, no body-view feedback, native wall/edge exclusions and owner/tracking guards passed (production rig, offline).");return 0;
   }
+  if(argc>1&&!strcmp(argv[1],"--slide-gaze")){
+   using namespace thief;using namespace circlevr;
+   SetEnvironmentVariableW(L"THIEF_ALPHA",L"1");SetEnvironmentVariableW(L"THIEF_ALPHA_FLAT_TEST",L"0");SetEnvironmentVariableW(L"THIEF_FIRST_PERSON",L"1");
+   NativePlayerSample p;p.player=p.handle=1;p.generation=5;p.rootValid=p.rootRotationValid=true;p.rootRotation[3]=1;
+   SceneSample scene;scene.kind=NativeScene::GameplayCandidate;
+   Pose head{{0,0,0,1},{0,1.7f,0}};float pose[8];Quat wanted{};
+   auto& controls=hands::testHands;controls.focused=controls.headTracked=true;controls.session=1;
+   auto step=[&](const char* state,float body){
+    const auto q=Quat::fromAxisAngle({0,1,0},body);memcpy(p.rootRotation,&q,16);
+    strcpy_s(p.state,state);p.body=classifyNativeBody(state);fillPose(pose);
+    require(applyFirstPersonCamera(p,scene,head,true,pose),"slide camera");
+    controls.tick=GetTickCount64();++controls.sequence;XINPUT_GAMEPAD pad{};firstPersonMovement(controls,pad,false,&p);
+    const auto f=rotate(Quat{pose[4],pose[5],pose[6],pose[7]},{0,0,1});return std::atan2(f.x,f.z);
+   };
+   step(".?AVMove@Player@@",0);require(!firstPersonSlideOrientation(p,wanted),"walking never uses slide steering");
+   step(".?AVSlide@Player@@",0);step(".?AVSlide@Player@@",0);
+   head.orientation=Quat::fromAxisAngle({0,1,0},.5f);
+   const float look=step(".?AVSlide@Player@@",0);
+   require(std::abs(look)>.4f&&firstPersonSlideOrientation(p,wanted),"gaze steers the slide");
+   const auto f=rotate(wanted,{0,0,1});require(std::abs(std::atan2(f.x,f.z)-look)<.001f,"slide steering is the level view heading");
+   float body=0,view=look;
+   for(unsigned i=0;i<50;++i){body=look*(i+1)/50.f;Sleep(5);view=step(".?AVSlide@Player@@",body);}
+   require(std::abs(view-look)<.01f,"body catching up with the gaze never turns the view (no runaway)");
+   for(unsigned i=0;i<50;++i){body-=look/50.f;Sleep(5);view=step(".?AVSlide@Player@@",body);}
+   for(unsigned i=0;i<100;++i){Sleep(10);view=step(".?AVSlide@Player@@",body);}
+   require(std::abs(view)<.05f,"a bend of the slope away from the gaze still carries the view");
+   require(slideSteer(0,0)==0&&slideSteer(0,.3f)>.3f&&slideSteer(0,-.3f)==-slideSteer(0,.3f),"neutral stick follows the gaze symmetrically");
+   require(slideSteer(.3f,.3f)==slideSteer(0,.3f),"forward stick does not steer twice");
+   require(slideSteer(-1,.3f)<0&&slideSteer(1,1)==1,"sideways stick overrides a small look and stays bounded");
+   controls.headTracked=false;require(!firstPersonSlideOrientation(p,wanted),"lost tracking restores native steering");controls.headTracked=true;
+   puts("Slide gaze steering passed (production rig, offline).");return 0;
+  }
   if(argc>1&&!strcmp(argv[1],"--push-pull")){
    using namespace thief;using namespace circlevr;
    SetEnvironmentVariableW(L"THIEF_ALPHA",L"1");SetEnvironmentVariableW(L"THIEF_ALPHA_FLAT_TEST",L"0");

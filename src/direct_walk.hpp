@@ -20,5 +20,12 @@ inline bool directWalkVelocity(float (&velocity)[4],const float (&direction)[4],
  const float requested=commandSpeed>=0?commandSpeed*std::min(magnitude,1.f):speed;
  velocity[0]=direction[0]*(requested/length);velocity[2]=direction[2]*(requested/length);return true;
 }
+// Lateral slide steering: the gaze steers by itself; the stick (already mapped
+// to the view) strengthens or opposes it, without counting a forward push twice.
+inline float slideSteer(float stick,float gaze){
+ gaze=std::clamp(gaze*1.6f,-1.f,1.f); // full native steering angle from ~39 degrees off the slope
+ if(stick*gaze>0)return std::abs(stick)>std::abs(gaze)?stick:gaze;
+ return std::clamp(stick+gaze,-1.f,1.f);
+}
 void installAlphaDirectWalk();
 }
