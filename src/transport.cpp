@@ -459,38 +459,48 @@ void Transport::run() {
     logf("XR pacing reference=%.3f Hz source=%s appCadence=%.3f Hz; FG producer cap=%.3f real pairs/s",1e9/pacingPeriod,displayCadence.reportedPeriod?"display-rate query/event":"fastest observed (estimate)",1e9/fs.predictedDisplayPeriod,5e8/pacingPeriod);lastPacingPeriod=pacingPeriod;
    }
    if(spaceChangeTime&&fs.predictedDisplayTime>=spaceChangeTime){spaceChangeTime=0;anchored=false;trackingReadySince=0;thief::recenterFirstPerson();}
-   XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&head);
+   // Without FG the producer starts at most one pair per frame, after this
+   // frame's pose; that pair is shown next frame (see completedStereoPair below).
+   // Gameplay head, hands and eyes are therefore predicted for that next display
+   // time. Layers placed directly in this frame keep its own head pose.
+   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
+   static const bool nextFramePose=thief::alphaFlag("THIEF_NEXT_FRAME_POSE",true);
+   const auto poseScene=thief::observeScene();
+   const bool leadPose=nextFramePose&&nativeRealPacing&&thief::stereoScene(poseScene)&&!thief::stereoCinemaScene(poseScene)&&nativeStereoPresentationRequested();
+   const XrTime poseTime=thief::xrPoseTime(fs.predictedDisplayTime,pacingPeriod,leadPose);
+   static bool leadReported{};if(leadPose&&!leadReported){leadReported=true;logf("XR gameplay poses predicted %.3f ms ahead, for the frame that shows the pair",double(poseTime-fs.predictedDisplayTime)/1e6);}
+   XrSpaceLocation renderHead{XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,poseTime,&renderHead);
+   XrSpaceLocation head=renderHead;
+   if(leadPose){head={XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&head);}
    const auto validMask=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-   if(handsAttached)thief::hands::sync(fs.predictedDisplayTime,focused,(head.locationFlags&validMask)==validMask?&head.pose:nullptr);
+   if(handsAttached)thief::hands::sync(poseTime,focused,(renderHead.locationFlags&validMask)==validMask?&renderHead.pose:nullptr);
    if(hosted)thief::updateHostedCinemaPad(thief::roomClient::tracking,focused);
    if(thief::cinemaGame())thief::syncCinemaGamepad(focused);
-   thief::updateVrPresence(focused,visible&&fs.shouldRender,(head.locationFlags&validMask)==validMask,head.pose,circle::motor::hands::latest());
+   thief::updateVrPresence(focused,visible&&fs.shouldRender,(renderHead.locationFlags&validMask)==validMask,renderHead.pose,circle::motor::hands::latest());
    // OpenXR VISIBLE permits rendering without input focus (e.g. SteamVR's
    // dashboard). Keep the view alive; controller actions above still use focused.
    const bool trackingActive=visible;
-   updateCameraTracking(head.pose,trackingActive&&fs.shouldRender&&(head.locationFlags&validMask)==validMask);
-   XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=fs.predictedDisplayTime;locate.space=local;
+   updateCameraTracking(renderHead.pose,trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask);
+   XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=poseTime;locate.space=local;
    XrViewState viewState{XR_TYPE_VIEW_STATE};XrView eyeViews[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t eyeCount{};
    auto located=xr.xrLocateViews(session,&locate,&viewState,2,&eyeCount,eyeViews);
    constexpr auto eyeMask=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-   thief::updateStereoRig(eyeViews,head.pose,fs.predictedDisplayTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(head.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
-   // Without FG the producer starts at most one pair per frame, after this pose;
-   // that pair is shown next frame (see completedStereoPair below).
-   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
+   // The rig keeps this frame's display time: it orders pairs, not poses.
+   thief::updateStereoRig(eyeViews,renderHead.pose,fs.predictedDisplayTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
    thief::stereoProducerTick(nativeRealPacing&&trackingActive&&fs.shouldRender,double(pacingPeriod)/1e6);
    // XR calls remain on their owner thread. Re-locate while waiting rather
    // than freezing the producer's tracking for the whole image wait. Action
    // sync remains once per application frame, so button edges are not repeated.
    auto refreshTracking=[&]{
     XrSpaceLocation h{XR_TYPE_SPACE_LOCATION};
-    const auto hr=xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&h);
+    const auto hr=xr.xrLocateSpace(view,local,poseTime,&h);
     XrViewState vs{XR_TYPE_VIEW_STATE};XrView eyes[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t count{};
     const auto vr=xr.xrLocateViews(session,&locate,&vs,2,&count,eyes);
     const bool valid=XR_SUCCEEDED(hr)&&XR_SUCCEEDED(vr)&&count==2&&trackingActive&&fs.shouldRender&&
      (h.locationFlags&validMask)==validMask&&(vs.viewStateFlags&eyeMask)==eyeMask;
     updateCameraTracking(h.pose,valid);
     thief::updateStereoRig(eyes,h.pose,fs.predictedDisplayTime,valid,cinemaWidth);
-    if(valid){head=h;viewState=vs;eyeCount=count;located=vr;eyeViews[0]=eyes[0];eyeViews[1]=eyes[1];}
+    if(valid){if(!leadPose)head=h;viewState=vs;eyeCount=count;located=vr;eyeViews[0]=eyes[0];eyeViews[1]=eyes[1];}
    };
    bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;if(f9&&!f9Down)thief::recenterFirstPerson();f9Down=f9;
    if(anchorSerial!=thief::firstPersonRecenterSerial()){anchorSerial=thief::firstPersonRecenterSerial();anchored=false;}
