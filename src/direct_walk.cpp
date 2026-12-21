@@ -372,6 +372,10 @@ void calculateInput(uintptr_t joypad){
     // keep raw axes unchanged so climb and swing cannot be rotated twice.
     p=attached;replace=true;
    }
+   // A slide reads only world directions (throttle, lateral steering, jump).
+   if(!replace&&attached.player==joypad-joypadOffset&&firstPersonSlideOrientation(attached,heading)&&readField(joypad+0x50,saved)){
+    p=attached;replace=true;
+   }
   }
  }
  bool climbMapped=false,ropeMapped=false,ropePullMapped=false;float climbAxes[2]{},originalAxes[2]{};
@@ -619,6 +623,36 @@ void velocity(safetyhook::Context& c,bool animationStopOnly){
  if(now>=next&&nextReport.compare_exchange_strong(next,now+5000))
   logf("ALPHA direct walk applied input=%.3f dir=(%.3f %.3f) velocity=(%.3f %.3f)->(%.3f %.3f) vertical=%.3f immediate=%d speed=%.2f; native collision follows",magnitude,direction[0],direction[2],before[0],before[2],after[0],after[2],after[1],standing,commandSpeed);
 }
+safetyhook::InlineHook* slideLateral{};
+// PlayerSlideMoveUpdate: dot(world stick, across-slope axis) selects the native
+// steering angle off the fall line. Only this input changes; the slope, angle
+// limit and rate, speed and collision stay native.
+float slideLateralInput(uintptr_t update,uintptr_t player,const float* axis){
+ const float stick=slideLateral->call<float>(update,player,axis);
+ const auto scene=observeScene();if(scene.kind!=NativeScene::GameplayCandidate)return stick;
+ const auto p=observeNativePlayer(scene.manager,false);circlevr::Quat view;
+ if(p.player!=player||!std::isfinite(stick)||!firstPersonSlideOrientation(p,view))return stick;
+ const auto f=circlevr::rotate(view,{0,0,1});
+ const float gaze=f.x*axis[0]+f.z*axis[2];
+ if(!std::isfinite(gaze))return stick;
+ const float steer=slideSteer(stick,gaze);
+ static uint64_t next{};const auto now=GetTickCount64();
+ if(now>=next){next=now+250;float angle{};readField(update+0x24,angle);
+  logf("ALPHA slide gaze steer stick=%.3f gaze=%.3f result=%.3f nativeAngle=%.2f",stick,gaze,steer,angle);
+ }
+ return steer;
+}
+void installSlideSteering(uintptr_t base){
+ const auto address=base+gameRva(0xf4fbe0,0xfd6a00);
+ unsigned char entry[27]{0xc5,0xf8,0x10,0x82,0xd0,0x37,0,0,0xc4,0xc1,0x78,0x59,0x10,0xc5,0xe8,0xc6,0xca,0xaa,0xc5,0xeb,0x7c,0xc2,0xc5,0xf0,0x58,0xc0,0xc3};
+ if(lostLegacy()){entry[4]=0x30;entry[5]=0x3a;}
+ unsigned char bytes[sizeof(entry)]{};bool installed=false;
+ if(readMemory(address,bytes,sizeof(bytes))&&!memcmp(bytes,entry,sizeof(entry))){
+  slideLateral=new safetyhook::InlineHook(safetyhook::create_inline(reinterpret_cast<void*>(address),reinterpret_cast<void*>(slideLateralInput),safetyhook::InlineHook::StartDisabled));
+  installed=*slideLateral&&slideLateral->enable();
+ }
+ logf("ALPHA slide gaze steering installed=%d; native slope limits and collision retained",installed);
+}
 void installRopeAndBoxing(uintptr_t base){
   struct Site {uintptr_t rva;const char* bytes;size_t size;};
   const Site ropeChecks[]{
@@ -694,7 +728,7 @@ void installAlphaDirectWalk(){
     }
     logf("TLL planted-foot capacity guard installed=%d",footHistory&&bool(*footHistory));
     headingReady=true;setFirstPersonNativeWalkReady(true);setFirstPersonClimbInputReady(true);
-    installClimbSelector(base);installRopeAndBoxing(base);
+    installClimbSelector(base);installRopeAndBoxing(base);installSlideSteering(base);
    }
    const unsigned char deltaEntry[]{0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x40,0x48,0x8b,0xfa,0x48,0x8b,0xd9};
    const unsigned char stopDelta[]{0xe8,0x5b,0xd7,0x16,0x01};
@@ -751,6 +785,7 @@ void installAlphaDirectWalk(){
   headingReady=true;setFirstPersonNativeWalkReady(true);setFirstPersonClimbInputReady(true);
   installClimbSelector(base);
   installRopeAndBoxing(base);
+  installSlideSteering(base);
   // Read-only validation of the precise predicates controlling PeekAround.
   // The callbacks never change return values or force a state transition.
   const unsigned char cornerExit[]{0xff,0x90,0xe8,0x01,0,0,0x84,0xc0,0x74,0x22};
