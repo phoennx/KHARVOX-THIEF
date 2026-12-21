@@ -33,6 +33,8 @@ bool firstPersonClimbLateralSelection(const NativePlayerSample&,circlevr::Vec3 n
 bool firstPersonRopeSwingActive(const NativePlayerSample&);
 // Trigger rope: left trigger and left grip held, the stick climbs.
 bool firstPersonRopeClimbHeld(const NativePlayerSample&);
+// Grip rope: weapon-hand grip held on the rope, native sidearm aim.
+bool firstPersonRopeAimHeld(const NativePlayerSample&);
 bool firstPersonRopePullActive(const NativePlayerSample&);
 // Free-hanging rope: one level VR basis for the motor and its native facing.
 void setFirstPersonRopeFacingReady(bool ready);

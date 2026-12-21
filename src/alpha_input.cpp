@@ -135,23 +135,26 @@ GripRopeFrame updateGripRope(const NativePlayerSample& player,bool holdEnabled,b
  frame.hold=gripRopeInput.update(holdEnabled,freeRope,playerIdentity(player),sample,options,frame.weaponGrip,viewValid,view.position,alphaSettings().ropeJumpSpeed,now);
  frame.thrown=gripRopeThrow.update(throwEnabled,playerIdentity(player),sample,options,firearm,frame.weaponGrip,now);
  gripRopeOwnsRope=holdEnabled;
- static GripRopeMode previous{};static bool previousJump{},previousThrow{};static unsigned reports{};
- if((frame.hold.mode!=previous||frame.hold.jump!=previousJump||frame.thrown!=previousThrow)&&reports<300){++reports;
-  logf("ALPHA grip rope throw=%d mode=%s jump=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu pressMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
-   frame.thrown,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.weaponGrip,firearm,player.state,
+ static GripRopeMode previous{};static bool previousJump{},previousThrow{},previousAim{};static unsigned reports{};
+ if((frame.hold.mode!=previous||frame.hold.jump!=previousJump||frame.thrown!=previousThrow||frame.hold.aim!=previousAim)&&reports<300){++reports;
+  logf("ALPHA grip rope throw=%d mode=%s jump=%d aim=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu pressMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
+   frame.thrown,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.hold.aim,frame.weaponGrip,firearm,player.state,
    now<gripRopeInput.fastUntil,gripRopeInput.heldSince&&now>=gripRopeInput.heldSince?now-gripRopeInput.heldSince:0ull,
    gripRopeThrow.since&&now>=gripRopeThrow.since?now-gripRopeThrow.since:0ull);
  }
- previous=frame.hold.mode;previousJump=frame.hold.jump;previousThrow=frame.thrown;
+ previous=frame.hold.mode;previousJump=frame.hold.jump;previousThrow=frame.thrown;previousAim=frame.hold.aim;
  return frame;
 }
 // Applied last, after the physical/VR merge and every LB/LT filter.
 void applyGripRope(XINPUT_GAMEPAD& out,const GripRopeFrame& frame,bool suppressLeft){
  if(frame.thrown&&!suppressLeft)out.wButtons|=XINPUT_GAMEPAD_LEFT_SHOULDER;
  if(!frame.holdEnabled)return;
- // Native LT on the rope is its own climb modifier; the hook decides that.
- // A two-hand weapon grip keeps LT, which is then its aim.
- if(!frame.weaponGrip)out.bLeftTrigger=0;
+ // Native LT on the rope is both aim and the climb modifier; the hook
+ // decides climbing. The weapon-hand grip holds LT: native rope aim draws
+ // the sidearm (free-rope-aim/wall-rope-aim) and RT fires. A two-hand
+ // weapon grip keeps LT, which is then its aim.
+ if(frame.hold.aim)out.bLeftTrigger=255;
+ else if(!frame.weaponGrip)out.bLeftTrigger=0;
  // Native jump from the rope uses the cached world direction of the stick,
  // which FreeRope already takes in the level VR view: forward = the view.
  if(frame.hold.jump){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
@@ -594,7 +597,9 @@ bool queryRopeAction(uintptr_t input,uint32_t action,bool option){
     input!=system+0xdb0+uintptr_t(index)*0xbf0||!readMemory(player.player+gameRva(0x3768,0x39c8),axes,sizeof(axes)))return native;
  const bool swing=firstPersonRopeSwingActive(player);
  const bool held=firstPersonRopeClimbHeld(player);
- const bool climb=held||ropeClimbAction(native,player.state,axes[0],axes[1],swing);
+ // Native LT is also the rope aim: while VR aims, it never means climb.
+ const bool aiming=firstPersonRopeAimHeld(player);
+ const bool climb=held||ropeClimbAction(native&&!aiming,player.state,axes[0],axes[1],swing);
  // Flat keeps its accepted Q/W/S path. In VR the held left grip (or, with
  // the grip rope off, either grip) reserves the native fore/aft swing axes;
  // the left trigger with that grip selects native climbing instead.
@@ -604,6 +609,46 @@ bool queryRopeAction(uintptr_t input,uint32_t action,bool option){
   logf("ALPHA rope mode=%s climb=%d native=%d state=%s axes=(%.3f %.3f) caller=%llx; %s",swing?"swing":held?"trigger-climb":climb?"climb":"idle/side-swing",climb,native,player.state,axes[0],axes[1],reinterpret_cast<uintptr_t>(_ReturnAddress())-base,
    alphaSettings().gripRope?"left grip swings, +LT climbs":"either grip selects view-relative native swing");
  return climb;
+}
+// FastGrappleController: +108 owner, +120 phase (2=throwing), +1d4 hook release
+// signal, set by the throw animation. Same offsets in both games.
+RopeInstantRelease ropeInstantRelease;std::mutex ropeInstantMutex;
+safetyhook::MidHook* ropeThrowHook{};safetyhook::InlineHook* ropeSignalHook{};
+unsigned ropeControllerPhase(uintptr_t controller){unsigned phase{};return readField(controller+0x120,phase)?phase:0;}
+void releaseRopeAtOnce(safetyhook::Context& c){
+ // Just before the native test of +1d4 in phase 2; rsi = controller.
+ const uintptr_t controller=c.rsi;uintptr_t owner{};unsigned char signal{};
+ if(!alphaSettings().gripRope||alphaFlatTestEnabled()||!firstPersonActive()||ropeControllerPhase(controller)!=2||
+    !readField(controller+0x1d4,signal)||signal||!readField(controller+0x108,owner)||!owner)return;
+ const auto player=observeNativePlayer(observeScene().manager);
+ if(player.player!=owner)return;
+ {std::lock_guard lock(ropeInstantMutex);ropeInstantRelease.released(controller,GetTickCount64());}
+ *reinterpret_cast<unsigned char*>(controller+0x1d4)=1;
+ static std::atomic<unsigned> reports{};
+ if(reports.fetch_add(1)<96)logf("ALPHA rope instant release state=%s; arm animation wait skipped, native hook flight retained",player.state);
+}
+void ropeReleaseSignal(uintptr_t controller){
+ bool drop;{std::lock_guard lock(ropeInstantMutex);drop=ropeInstantRelease.dropSignal(controller,ropeControllerPhase(controller),GetTickCount64());}
+ if(drop){static std::atomic<unsigned> reports{};if(reports.fetch_add(1)<96)logf("ALPHA rope late animation release dropped phase=%u",ropeControllerPhase(controller));return;}
+ ropeSignalHook->call<void>(controller);
+}
+void installRopeInstantThrow(){
+ if(!alphaSettings().gripRope||!alphaSettings().ropeInstantThrow||alphaFlatTestEnabled())return;
+ const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+ const auto test=gameRva(0xd7e046,0xe0ad9b),setter=gameRva(0xd7ca90,0xe09710);
+ constexpr unsigned char u4Test[]{0x44,0x38,0xb6,0xd4,1,0,0,0x75,0x4a,0x49,0x8b,0x93,0x78,0x3d,0,0};
+ constexpr unsigned char tllTest[]{0x38,0x9e,0xd4,1,0,0,0x75,0x4a,0x49,0x8b,0x93,0xd8,0x3f,0,0,0x48};
+ constexpr unsigned char signal[]{0xc6,0x81,0xd4,1,0,0,1,0xc3};
+ unsigned char bytes[sizeof(u4Test)]{},setterBytes[sizeof(signal)]{};
+ if(!readMemory(base+test,bytes,sizeof(bytes))||memcmp(bytes,lostLegacy()?tllTest:u4Test,sizeof(bytes))||
+    !readMemory(base+setter,setterBytes,sizeof(setterBytes))||memcmp(setterBytes,signal,sizeof(signal))){
+  logf("ALPHA rope instant throw refused: native signature mismatch");return;
+ }
+ // The late-signal filter first: without it the release must stay native.
+ ropeSignalHook=new safetyhook::InlineHook(safetyhook::create_inline(reinterpret_cast<void*>(base+setter),reinterpret_cast<void*>(ropeReleaseSignal),safetyhook::InlineHook::StartDisabled));
+ const bool filter=*ropeSignalHook&&bool(ropeSignalHook->enable());
+ if(filter)ropeThrowHook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+test),releaseRopeAtOnce));
+ logf("ALPHA rope instant throw installed=%d filter=%d",ropeThrowHook&&bool(*ropeThrowHook),filter);
 }
 void installRopeAction(){
  const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -870,7 +915,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   {std::lock_guard lock(ropeSwingMutex);
    ropePullInput.update(groundRope,actor.handle,actor.generation,sample,mapped);
    ropeSwingInput.update(vr&&ropeActionReady&&attachedRope(actor.state)&&firstPersonActive(),actor.state,actor.handle,actor.generation,sample,mapped,options,xr,now,
-    gripRope.holdEnabled,gripRope.hold.mode);
+    gripRope.holdEnabled,gripRope.hold.mode,gripRope.hold.aim);
   }
   updateRecenter(vr,mapped,xr);
   const bool firePriority=firearm&&(sample.hands[1].trigger>=.1f||out.bRightTrigger>25);
@@ -1036,7 +1081,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(player)&&!manualCockingReserved(player),
   firearm,sample,physical,options,now);
  {std::lock_guard lock(ropeSwingMutex);
-  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,gripRope.holdEnabled,gripRope.hold.mode);
+  ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,gripRope.holdEnabled,gripRope.hold.mode,gripRope.hold.aim);
   ropePullInput.update(groundRope,player.handle,player.generation,sample,mapped);
  }
  const bool vehicle=route==InputRoute::Boat||route==InputRoute::Vehicle;
@@ -1276,6 +1321,12 @@ bool firstPersonRopeClimbHeld(const NativePlayerSample& p){
  std::lock_guard lock(ropeSwingMutex);
  return ropeSwingInput.climbing(p.handle,p.generation,sample,now);
 }
+bool firstPersonRopeAimHeld(const NativePlayerSample& p){
+ if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!alphaSettings().gripRope||!ropeActionReady.load()||!attachedRope(p.state))return false;
+ const auto sample=hands::latest();const auto now=GetTickCount64();
+ std::lock_guard lock(ropeSwingMutex);
+ return ropeSwingInput.aiming(p.handle,p.generation,sample,now);
+}
 bool firstPersonRopePullActive(const NativePlayerSample& p){
  if(alphaFlatTestEnabled()||!alphaSettings().firstPerson||!groundRopeAttached(p))return false;
  const auto sample=hands::latest();const auto now=GetTickCount64();
@@ -1303,6 +1354,7 @@ void installAlphaInput(){
   grass::install();
   installSwimControl();
   installRopeAction();
+  installRopeInstantThrow();
   installBoatActions();
   installTurretControl();
   installGrenadeControl();
