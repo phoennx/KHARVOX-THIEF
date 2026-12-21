@@ -254,10 +254,11 @@ void finishTorchArms(safetyhook::Context& c){
 struct SupportState {
  twohand::Grab grab;uintptr_t ownerHandle{},weaponHandle{};uint32_t generation{},weaponGeneration{};
  uint64_t session{},epoch{},recenter{},last{};bool applied{};
- // Off-hand controller position in the firing wrist's frame at the moment
- // the grab first holds. Steering keeps THAT direction, so grabbing never
- // swings the weapon; the authored support pose only places the visible hand.
- Vec3 grabLocal{};bool grabCaptured{};
+ // Classic VR-shooter grip, fixed when the grab first holds: the support
+ // wrist on the handguard where the off hand took it (firing-wrist frame).
+ // The barrel then lines up through both hands; the learned support pose
+ // only supplies how the hand wraps the weapon.
+ Vec3 grabLocal{};Quat grabHand{};uint64_t grabTick{};bool grabCaptured{};
 } support;
 struct SupportInput {uintptr_t ownerHandle{},weaponHandle{};uint32_t generation{},weaponGeneration{};uint64_t session{},epoch{},recenter{},tick{};bool held{},applied{};Pose muzzle{};};
 std::mutex supportInputMutex;SupportInput supportInput;
@@ -388,7 +389,13 @@ void update(safetyhook::Context& c){
  const bool magazinePress=manualReloadBlocksSupport(p);
  if(!magazinePress&&grabReady&&std::isfinite(squeeze)&&squeeze>=(support.grab.down?supportThreshold*.65f:supportThreshold))manualCockingYieldToSupport(p);
  const bool ammoReserved=magazinePress||manualCockingReserved(p);
- if(fresh||!inputValid)support.grab.update(inputValid,squeeze,supportThreshold,grabReady&&distance<=capture,ammoReserved,grabReady&&distance>releaseDistance);
+ // Once the hand holds the handguard it stays on it until the grip is let
+ // go: the weapon follows that hand, so its distance to the controller-aimed
+ // weapon no longer means anything. Only pulling the hand far along the
+ // barrel from where it took hold releases it.
+ const bool holding=support.grab.latched&&support.grabCaptured;
+ const bool outside=holding?std::abs(span-circlevr::length(support.grabLocal))>.30f*alphaSettings().scale:distance>releaseDistance;
+ if(fresh||!inputValid)support.grab.update(inputValid,squeeze,supportThreshold,grabReady&&(holding||distance<=capture),ammoReserved,grabReady&&outside);
  const bool latched=support.grab.latched;
  if(!latched)support.grabCaptured=false;
  // The provisional pistol locator can acquire aim, but must never pull the
@@ -404,13 +411,33 @@ void update(safetyhook::Context& c){
    // Pistols (native slot0) ALWAYS follow the dominant controller. The
    // support hand only attaches and requests aim; it cannot yaw/roll them.
    stock=slot==1&&alphaSettings().virtualGunstock;
+   const float scale=alphaSettings().scale;
    if(!support.grabCaptured){
-    support.grabLocal=circlevr::compose(circlevr::inverse(primary),Pose{Quat{},wrists[off].position}).position;
-    support.grabCaptured=true;
-    logf("ALPHA two-hand grab direction captured weapon=%p local=(%.4f %.4f %.4f) authored=(%.4f %.4f %.4f); weapon keeps its controller aim at grab",
-     (void*)weapon,support.grabLocal.x,support.grabLocal.y,support.grabLocal.z,relative.position.x,relative.position.y,relative.position.z);
+    // Slide the learned support wrist along the bore to where the off-hand
+    // wrist meets it, keeping its wrap offset (at most 10cm off the bore).
+    support.grabLocal=relative.position;support.grabHand=relative.orientation;
+    const auto muzzleLocal=circlevr::compose(primaryToWeapon,nativeMuzzle);
+    const auto bore=circlevr::rotate(muzzleLocal.orientation,{0,0,1});
+    float t=0;
+    if(finite(muzzleLocal.position)&&finite(bore)&&circlevr::length(muzzleLocal.position)>.15f*scale&&std::abs(circlevr::length(bore)-1)<.01f){
+     const auto along=[&](Vec3 v){return circlevr::dot(v-muzzleLocal.position,bore);};
+     const auto hand=circlevr::compose(circlevr::inverse(primary),Pose{Quat{},wrists[off].position}).position;
+     const float rear=along(Vec3{})+.12f*scale,front=-.04f*scale;
+     t=rear<front?std::clamp(along(hand),rear,front):.5f*(rear+front);
+     auto offset=relative.position-(muzzleLocal.position+bore*along(relative.position));
+     const float o=circlevr::length(offset);if(o>.10f*scale)offset=offset*(.10f*scale/o);
+     support.grabLocal=muzzleLocal.position+bore*t+offset;
+    }
+    support.grabTick=nowInput;support.grabCaptured=true;
+    logf("ALPHA two-hand handguard grab weapon=%p along=%.4f grab=(%.4f %.4f %.4f) learned=(%.4f %.4f %.4f); barrel through both hands",
+     (void*)weapon,t,support.grabLocal.x,support.grabLocal.y,support.grabLocal.z,relative.position.x,relative.position.y,relative.position.z);
    }
-   wrists[main]=twohand::heldWrist(primary,support.grabLocal,wrists[off].position,carriedHead,alphaSettings().scale,slot==1,stock,main);
+   const auto steered=twohand::heldWrist(primary,support.grabLocal,wrists[off].position,carriedHead,scale,slot==1,stock,main);
+   // Ease into the two-hand line instead of snapping on the grab frame.
+   const float blend=std::clamp(float(nowInput-support.grabTick)/120.f,0.f,1.f);
+   auto to=steered.orientation;const auto from=primary.orientation;
+   if(from.x*to.x+from.y*to.y+from.z*to.z+from.w*to.w<0)to={-to.x,-to.y,-to.z,-to.w};
+   wrists[main]=steered;wrists[main].orientation=circlevr::normalize(Quat{from.x+(to.x-from.x)*blend,from.y+(to.y-from.y)*blend,from.z+(to.z-from.z)*blend,from.w+(to.w-from.w)*blend});
   }
  }
  // Solve the firing arm first. The support hand follows the ACTUAL solved
@@ -427,7 +454,7 @@ void update(safetyhook::Context& c){
  const Pose toolGrips[]{targets[off],targets[main]};
  auto toolWrist=supportToolPose(wrists[off]);
  manualCockingReach(p,input,toolGrips,solvedWeapon,primaryToWeapon,toolWrist,alignedWeapon&&applied[main]&&tracked[off]&&validChains[off]);
- if(held&&applied[main])wrists[off]=circlevr::compose(solvedWeapon,relative);
+ if(held&&applied[main])wrists[off]=circlevr::compose(solvedWeapon,slot==1&&support.grabCaptured?Pose{support.grabHand,support.grabLocal}:relative);
  const bool cocking=manualCockingTarget(p,solvedWeapon,primaryToWeapon,toolWrist,alignedWeapon&&applied[main]&&tracked[off]&&validChains[off]);
  if(cocking)wrists[off]=supportToolPose(toolWrist);
  if(tracked[off]&&validChains[off])applied[off]=driveArm(chains[off],wrists[off],residual[off],reach[off],&solvedSupport,(held||cocking)&&applied[main]);
