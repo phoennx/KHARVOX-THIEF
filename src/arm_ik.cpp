@@ -429,10 +429,23 @@ void update(safetyhook::Context& c){
      support.grabLocal=muzzleLocal.position+bore*t+offset;
     }
     support.grabTick=nowInput;support.grabCaptured=true;
-    logf("ALPHA two-hand handguard grab weapon=%p along=%.4f grab=(%.4f %.4f %.4f) learned=(%.4f %.4f %.4f); barrel through both hands",
-     (void*)weapon,t,support.grabLocal.x,support.grabLocal.y,support.grabLocal.z,relative.position.x,relative.position.y,relative.position.z);
+    const auto line=targets[off].position-targets[main].position;
+    const auto boreWorld=circlevr::rotate(primary.orientation,circlevr::rotate(muzzleLocal.orientation,{0,0,1}));
+    const float turn=circlevr::length(line)>.0001f?std::acos(std::clamp(circlevr::dot(circlevr::normalize(line),boreWorld),-1.f,1.f))*57.2957795f:-1.f;
+    logf("ALPHA two-hand handguard grab weapon=%p along=%.4f grab=(%.4f %.4f %.4f) learned=(%.4f %.4f %.4f) turn=%.1fdeg; barrel along the controller line",
+     (void*)weapon,t,support.grabLocal.x,support.grabLocal.y,support.grabLocal.z,relative.position.x,relative.position.y,relative.position.z,turn);
    }
-   const auto steered=twohand::heldWrist(primary,support.grabLocal,wrists[off].position,carriedHead,scale,slot==1,stock,main);
+   auto steered=twohand::heldWrist(primary,support.grabLocal,wrists[off].position,carriedHead,scale,slot==1,stock,main);
+   if(slot==1&&!stock){
+    // VR-shooter rule: the barrel points from the firing controller to the
+    // support controller. The learned support pose is not an aim pose (its
+    // wrist line was 28 degrees off the bore), so it must not set the aim.
+    const auto muzzleLocal=circlevr::compose(primaryToWeapon,nativeMuzzle);
+    const auto bore=circlevr::rotate(primary.orientation,circlevr::rotate(muzzleLocal.orientation,{0,0,1}));
+    const auto line=targets[off].position-targets[main].position;
+    if(finite(bore)&&finite(line)&&circlevr::length(line)>.10f*scale)
+     steered.orientation=circlevr::normalize(twohand::between(bore,line)*primary.orientation);
+   }
    // Ease into the two-hand line instead of snapping on the grab frame.
    const float blend=std::clamp(float(nowInput-support.grabTick)/120.f,0.f,1.f);
    auto to=steered.orientation;const auto from=primary.orientation;
