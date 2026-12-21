@@ -14,4 +14,12 @@ inline bool fastSwitchCommit(NativeObjectIdentity owner,NativeObjectIdentity liv
   requested>=0&&requested<=1&&requested==nativeSlot&&requested!=current&&
   fastSwitchLoadout(loadout,current);
 }
+// Instant holster: the native slot=-1 request with no target, for exactly the
+// gun the release bound, still equipped in a hand. No reload or other native
+// animation is cut short (modes 2 and 4 only), and the gun must be a slot gun.
+inline bool fastHolsterCommit(NativeObjectIdentity owner,NativeObjectIdentity liveOwner,
+ NativeObjectIdentity weapon,int nativeSlot,bool nativeTargetEmpty,const WeaponStartupSample& loadout,int current){
+ return owner.valid()&&owner==liveOwner&&weapon.valid()&&nativeSlot==-1&&nativeTargetEmpty&&
+  (current==0||current==1)&&fastSwitchLoadout(loadout,current)&&loadout.equipped()&&loadout.weapon==weapon;
+}
 }

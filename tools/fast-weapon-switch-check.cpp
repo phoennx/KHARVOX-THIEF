@@ -21,6 +21,20 @@ int main(){try{
  for(int current:{-2,3,5,20})check(!fastSwitchCommit(actor,actor,target,target,1,1,held,current),"no transition or authored prop takeover");
  held.attached=false;check(!fastSwitchCommit(actor,actor,target,target,1,1,held,0),"unsettled hand binding");
  held.attached=true;held.known=false;check(!fastSwitchCommit(actor,actor,target,target,1,1,held,0),"missing native loadout");
+ {
+  WeaponStartupSample gun{true,2,1,old,true};
+  check(fastHolsterCommit(actor,actor,old,-1,true,gun,1),"instant holster of the bound rifle");
+  gun.mode=4;check(fastHolsterCommit(actor,actor,old,-1,true,gun,0),"instant holster of an aimed pistol");
+  for(unsigned mode:{0u,1u,3u,5u,6u,7u}){gun.mode=mode;check(!fastHolsterCommit(actor,actor,old,-1,true,gun,1),"no instant holster over a reload, transition or empty hands");}
+  gun.mode=2;
+  check(!fastHolsterCommit(actor,actor,target,-1,true,gun,1),"a newly drawn gun is never put away by an old release");
+  check(!fastHolsterCommit(actor,actor,{},-1,true,gun,1),"unbound holster request");
+  check(!fastHolsterCommit(actor,{1,8},old,-1,true,gun,1),"recycled player generation");
+  for(int slot:{-2,0,1,5})check(!fastHolsterCommit(actor,actor,old,slot,true,gun,1),"only the native slot=-1 request");
+  check(!fastHolsterCommit(actor,actor,old,-1,false,gun,1),"native holster has no target object");
+  for(int current:{-2,-1,3,20})check(!fastHolsterCommit(actor,actor,old,-1,true,gun,current),"only an inventory slot gun");
+  gun.attached=false;check(!fastHolsterCommit(actor,actor,old,-1,true,gun,1),"unsettled hand binding");
+ }
  for(bool pending:{false,true}){
   ManualReloadPolicy p;ManualReloadKey a{{actor,1},old,4,5};
   p.controls(a,true,false,false,true,100);check(p.controls(a,true,true,true,true,110),"magazine picked up");
@@ -33,5 +47,5 @@ int main(){try{
   check(!p.controls(a,true,true,true,true,160)&&!p.dispatch(161,false,true),"A-B-A cannot replay old insertion");
   p.controls(a,true,false,false,true,170);check(p.controls(a,true,true,true,true,180),"fresh shoulder press remains usable");
  }
- puts("Fast switch: native ownership/generation, slot/action restrictions, magazine cancellation, late completion and held-grip roundtrip passed.");return 0;
+ puts("Fast switch: native ownership/generation, slot/action restrictions, instant holster binding, magazine cancellation, late completion and held-grip roundtrip passed.");return 0;
 }catch(const std::exception& e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

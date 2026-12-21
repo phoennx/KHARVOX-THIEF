@@ -1203,7 +1203,9 @@ bool processControllerWeaponChoice(const NativePlayerSample& p){
  WeaponCycleRequest request;{std::lock_guard lock(weaponCycleMutex);request=weaponCycle;}
  if(!request.pending||!request.owner.matches(p.handle,p.generation))return false;
  const bool holster=request.delivery.holstering();
- const bool fast=!holster&&fastWeaponSwitchEligible(p);
+ // Holsters use the immediate native put-away too, so a released gun leaves
+ // the hand at once and a following draw has no animation to wait out.
+ const bool fast=fastWeaponSwitchEligible(p);
  if(holster?!shoulderHolsterReady:(!nativeWeaponDrawReady||(!lostLegacy()&&!fast&&!freeCoverCrouchOwned(p))))return false;
  // Holstering is delivered by the owned controller update in standing,
  // aiming, cover and crouch alike. Never carry it into contact traversal.
@@ -1232,8 +1234,9 @@ bool processControllerWeaponChoice(const NativePlayerSample& p){
  // inventory/profile/action restrictions are retained; no slot/mode writes.
  const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
  delivering=true;
- const bool accepted=fast?dispatchFastWeaponSwitch(p,request.target):holster?
+ const bool accepted=holster?(fast&&dispatchFastHolster(p,request.delivery.holsterWeapon))||
   reinterpret_cast<bool(*)(uintptr_t,int,bool,bool,bool)>(base+gameRva(0x1017700,0x10a28a0))(p.weapon,-1,false,false,false):
+  fast?dispatchFastWeaponSwitch(p,request.target):
   reinterpret_cast<bool(*)(uintptr_t,int,bool)>(base+gameRva(0x1016a70,0x10a1c10))(p.weapon,request.target,true);
  delivering=false;
  {std::lock_guard lock(weaponCycleMutex);

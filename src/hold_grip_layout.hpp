@@ -42,7 +42,8 @@ public:
 class GripReleaseHolster {
  uint64_t releasedSince{};bool requested{};
 public:
- static constexpr uint64_t releaseMs=120;
+ // Short: the put-away itself is instant, so this is the whole felt delay.
+ static constexpr uint64_t releaseMs=60;
  bool update(bool eligible,bool held,uint64_t now){
   if(!eligible||held){releasedSince=0;requested=false;return false;}
   if(requested)return false;

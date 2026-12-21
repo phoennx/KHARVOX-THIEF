@@ -26,11 +26,31 @@ NativeObjectIdentity inventory(const NativePlayerSample& p,int slot,uintptr_t& o
  if(!object||!inventoryWeaponClass(image(),ptr(object),lostLegacy())){object=0;return {};}
  return id;
 }
+// slot -1 is an instant holster; target is then the gun being put away.
 struct Request {NativePlayerSample player;NativeObjectIdentity target;int slot;bool committed{},inside{};};
 thread_local Request* request{};
+void instantHolster(safetyhook::Context& c,Request& r){
+ // Native slot=-1 reaches 1017b7a with R13=0 only after its script/action
+ // restrictions. PlayerWeaponController's own immediate put-away (vfunc 53)
+ // calls the same immediate method with (-1,1,false): stow, mode 0, no Draw.
+ const auto scene=observeScene();const auto p=observeNativePlayer(scene.manager);
+ int current=-2;readField(p.weapon+0x120,current);
+ if(scene.kind!=NativeScene::GameplayCandidate||p.weapon!=c.rsi||!fastWeaponSwitchEligible(p)||
+    !fastHolsterCommit(playerIdentity(r.player),playerIdentity(p),r.target,int(c.r12),c.r13==0,controllerWeaponStartup(p),current)){
+  c.rip=image()+gameRva(0x1018437,0x10a35d7);return; // native false; the caller falls back to the animated holster
+ }
+ r.inside=true;
+ cancelManualReloadForWeaponSwitch(p);
+ reinterpret_cast<void(*)(uintptr_t,int,unsigned,bool)>(image()+gameRva(0x1018a10,0x10a3bb0))(p.weapon,-1,1,false);
+ r.committed=true;r.inside=false;
+ const auto after=controllerWeaponStartup(p);int selected=-2;readField(p.weapon+0x120,selected);
+ logf("ALPHA instant holster previous=%d selected=%d mode=%u; native permissions retained, no holster animation",current,selected,after.mode);
+ c.rip=image()+gameRva(0x101879f,0x10a393f);
+}
 void validatedSwitch(safetyhook::Context& c){
  auto* r=request;
  if(!r||r->inside||r->committed||c.rsi!=r->player.weapon)return;
+ if(r->slot<0){instantHolster(c,*r);return;}
  // 1017b7a is AFTER SwitchToWeapon's script/action restrictions, inventory
  // lookup and missing-target refusal, but BEFORE the animation factories.
  // Other callers, shoulder holster, NPCs and authored switches stay native.
@@ -88,6 +108,14 @@ bool dispatchFastWeaponSwitch(const NativePlayerSample& p,int slot){
  request=nullptr;
  return accepted;
 }
+bool dispatchFastHolster(const NativePlayerSample& p,NativeObjectIdentity weapon){
+ if(request||!weapon.valid()||!fastWeaponSwitchEligible(p))return false;
+ const auto loadout=controllerWeaponStartup(p);if(!loadout.equipped()||loadout.weapon!=weapon)return false;
+ Request scope{p,weapon,-1};request=&scope;
+ const bool accepted=reinterpret_cast<bool(*)(uintptr_t,int,bool,bool,bool)>(image()+gameRva(0x1017700,0x10a28a0))(p.weapon,-1,false,false,false);
+ request=nullptr;
+ return accepted;
+}
 void installFastWeaponSwitch(){
  if(!alphaSettings().fastWeaponSwitch||!alphaSettings().controllers||!alphaSettings().armIK||
     !alphaSettings().independentAim||alphaFlatTestEnabled())return;
@@ -103,7 +131,7 @@ void installFastWeaponSwitch(){
    logf("ALPHA fast weapon switch refused: native contract mismatch; ordinary selection retained");return;
   }
   auto* hook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(image()+gameRva(0x1017b7a,0x10a2d1a)),validatedSwitch));
-  ready=bool(*hook);logf("ALPHA fast weapon switch installed=%d; stick and shoulder/hip draws, checked native immediate attachment",bool(ready));
+  ready=bool(*hook);logf("ALPHA fast weapon switch installed=%d; stick and shoulder/hip draws and instant holster, checked native immediate attachment",bool(ready));
  });
 }
 }
