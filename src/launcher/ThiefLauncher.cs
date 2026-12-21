@@ -121,6 +121,8 @@ sealed class Launcher : Window {
         var movement=Page("Movement",nav,pageHost,helpGroups);
         Bool(movement,"manual_climbing","Free Climb (experimental)",
             "Use grips to hold ledges. Reach to traverse, push down to climb up and release both grips to drop. Also enables arm jumps, bar swings, rope pulls, swimming and motion steering in Full VR.");
+        Bool(movement,"trigger_rope","Hold trigger on rope",
+            "On a rope, hold the left trigger to swing with the stick, and also hold the left grip to climb up or down with the stick. Release the trigger while swinging on a hanging rope to jump forward.");
         ChoiceField(movement,"crouch_mode","Crouch button",new[]{new Choice("hold","Hold"),new Choice("toggle","Toggle")},
             "Hold to crouch or press once to toggle.");
         ChoiceField(movement,"movement_direction","Movement direction",new[]{new Choice("head","Head direction"),new Choice("offhand","Offhand direction")},

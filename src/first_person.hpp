@@ -31,6 +31,8 @@ bool firstPersonClimbInput(const NativePlayerSample&,float x,float y,circlevr::V
 bool firstPersonClimbLateralSelection(const NativePlayerSample&,circlevr::Vec3 nativeInput,float magnitude,circlevr::Vec3& direction);
 // Current held VR swing modifier, shared by native rope action and direction.
 bool firstPersonRopeSwingActive(const NativePlayerSample&);
+// Trigger rope: left trigger and left grip held, the stick climbs.
+bool firstPersonRopeClimbHeld(const NativePlayerSample&);
 bool firstPersonRopePullActive(const NativePlayerSample&);
 // Free-hanging rope: one level VR basis for the motor and its native facing.
 void setFirstPersonRopeFacingReady(bool ready);

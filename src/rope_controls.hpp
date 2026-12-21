@@ -51,15 +51,75 @@ inline bool ropeSwingAxes(float x,float y,circlevr::Quat view,circlevr::Quat nat
  ClimbInputProjection projection;
  return projection.map(requested,nativeCamera,std::min(magnitude,1.f),axes);
 }
+// Trigger rope: the rope-throw trigger (left, hand 0) stays held to swing with
+// the stick; its grip as well turns the stick into up/down climbing. Letting
+// go of the trigger on a free-hanging rope jumps forward, along the view.
+// Only a real release counts: focus, tracking, actor, session or profile loss
+// clears the hold without jumping. A release without recent swing speed (just
+// caught, hanging still) keeps the player on the rope instead of dropping.
+enum class TriggerRopeMode:uint8_t{None,Swing,Climb};
+struct TriggerRopeInput {
+ struct Result {TriggerRopeMode mode{};bool jump{};};
+ static constexpr uint64_t minimumHoldMs=150,jumpPulseMs=120,momentumMemoryMs=1500,speedWindowMs=50;
+ NativeObjectIdentity owner;uint64_t session{},epoch{};
+ bool held{},grip{},positionValid{};
+ uint64_t heldSince{},jumpUntil{},fastUntil{},positionTick{};
+ circlevr::Vec3 position{};
+ bool jumping(uint64_t now)const{return jumpUntil&&now<jumpUntil;}
+ // view: the first-person eye in metres; it moves with the swing.
+ Result update(bool enabled,bool freeRope,NativeObjectIdentity actor,const hands::Snapshot& sample,
+               const MotionMappingOptions& options,bool viewValid,circlevr::Vec3 view,float minimumSpeed,uint64_t now){
+  if(owner!=actor||session!=sample.session||epoch!=sample.bindingsEpoch){
+   *this={};owner=actor;session=sample.session;epoch=sample.bindingsEpoch;
+  }
+  const bool fresh=sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100;
+  if(!enabled||!actor.valid()||!fresh){const auto keep=owner;const auto s=session,e=epoch;*this={};owner=keep;session=s;epoch=e;return {};}
+  if(jumpUntil){
+   // The pulse ends early once the native jump has left the rope state.
+   if(now<jumpUntil&&freeRope)return {TriggerRopeMode::Swing,true};
+   jumpUntil=0;
+  }
+  if(viewValid&&std::isfinite(view.x)&&std::isfinite(view.y)&&std::isfinite(view.z)){
+   if(!positionValid){position=view;positionTick=now;positionValid=true;}
+   else if(now-positionTick>=speedWindowMs){
+    const float dt=float(now-positionTick)*.001f;
+    const float speed=std::hypot(view.x-position.x,view.z-position.z)/dt;
+    if(std::isfinite(speed)&&speed>=minimumSpeed)fastUntil=now+momentumMemoryMs;
+    position=view;positionTick=now;
+   }
+  }else positionValid=false;
+  const auto& hand=sample.hands[0];
+  const bool index=hand.profile==hands::Profile::Index;
+  const float squeeze=index?hand.squeezeForce:hand.squeeze,press=index?options.indexForce:options.gripPress;
+  if(!hand.tracked||!std::isfinite(hand.trigger)||!std::isfinite(squeeze)){held=grip=false;return {};}
+  const bool pressed=hand.trigger>=(held?.35f:.55f);
+  grip=squeeze>=(grip?press*.65f:press);
+  if(pressed){
+   if(!held)heldSince=now;
+   held=true;
+   return {grip?TriggerRopeMode::Climb:TriggerRopeMode::Swing,false};
+  }
+  if(held){
+   held=false;
+   if(freeRope&&!grip&&now-heldSince>=minimumHoldMs&&now<fastUntil){
+    jumpUntil=now+jumpPulseMs;
+    return {TriggerRopeMode::Swing,true};
+   }
+  }
+  return {};
+ }
+};
 // Reuse the mapper's Quest/Index thresholds, hysteresis and release gates.
 // Publish only the owned attachment's held swing modifier; no virtual key
-// remains latched after focus, tracking, actor or routing changes.
+// remains latched after focus, tracking, actor or routing changes. With the
+// trigger rope, the left trigger (not a grip) selects swing or climb.
 struct RopeSwingInput {
  uintptr_t owner{};uint32_t generation{};uint64_t tick{},session{},epoch{};
- bool grips[2]{};
+ bool grips[2]{};TriggerRopeMode trigger{};
  void update(bool enabled,std::string_view state,uintptr_t actor,uint32_t gen,
              const hands::Snapshot& sample,const MappedMotion& mapped,
-             const MotionMappingOptions& options,XINPUT_GAMEPAD& pad,uint64_t now){
+             const MotionMappingOptions& options,XINPUT_GAMEPAD& pad,uint64_t now,
+             bool triggerRope=false,TriggerRopeMode mode=TriggerRopeMode::None){
   *this={};
   if(!enabled||!attachedRope(state)||!actor||!mapped.valid||mapped.dpadLayer||
      !sample.focused||!sample.tick||now<sample.tick||now-sample.tick>100)return;
@@ -67,14 +127,23 @@ struct RopeSwingInput {
    grips[h]=sample.hands[h].tracked&&mapped.handsReady[h]&&mapped.grips[h];
    if(grips[h])pad.wButtons&=~(h?options.rightGrip:options.leftGrip);
   }
-  if(!grips[0]&&!grips[1])return;
+  if(triggerRope){grips[0]=grips[1]=false;trigger=mode;if(mode==TriggerRopeMode::None)return;}
+  else if(!grips[0]&&!grips[1])return;
   owner=actor;generation=gen;tick=sample.tick;session=sample.session;epoch=sample.bindingsEpoch;
  }
- bool active(uintptr_t actor,uint32_t gen,const hands::Snapshot& sample,uint64_t now)const{
+ bool current(uintptr_t actor,uint32_t gen,const hands::Snapshot& sample,uint64_t now)const{
   return owner==actor&&generation==gen&&tick&&now>=tick&&now-tick<=100&&
    sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100&&
-   sample.session==session&&sample.bindingsEpoch==epoch&&
-   ((grips[0]&&sample.hands[0].tracked)||(grips[1]&&sample.hands[1].tracked));
+   sample.session==session&&sample.bindingsEpoch==epoch;
+ }
+ bool active(uintptr_t actor,uint32_t gen,const hands::Snapshot& sample,uint64_t now)const{
+  if(!current(actor,gen,sample,now))return false;
+  if(trigger!=TriggerRopeMode::None)return trigger==TriggerRopeMode::Swing&&sample.hands[0].tracked;
+  return (grips[0]&&sample.hands[0].tracked)||(grips[1]&&sample.hands[1].tracked);
+ }
+ // Trigger and grip held: the native rope-climb modifier, stick climbs.
+ bool climbing(uintptr_t actor,uint32_t gen,const hands::Snapshot& sample,uint64_t now)const{
+  return current(actor,gen,sample,now)&&trigger==TriggerRopeMode::Climb&&sample.hands[0].tracked;
  }
 };
 // Ground pull uses the same freshness/owner guards, but has a separately

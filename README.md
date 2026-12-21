@@ -46,6 +46,8 @@ You need a legally obtained copy of **UNCHARTED: Legacy of Thieves Collection**.
 
 With the default layout, move with the **left stick** and turn with the **right stick**. Pull the weapon-hand trigger to fire. Grip across your torso for a sidearm or behind your weapon-side shoulder for a long gun. Repeat the same gesture to holster. With **Manual reload** enabled, take ammo from the opposite shoulder and bring it to the weapon.
 
+Pull the left trigger with an empty hand to throw the rope. Keep holding it to stay on the rope and swing with the left stick. Hold the left grip as well to climb up or down with the stick. On a hanging rope, release the trigger while you swing to jump forward. Turn off **Movement → Hold trigger on rope** to use the previous rope controls.
+
 The attic toy pistol in *A Thief’s End* uses the game’s own reload. Release the trigger, then squeeze and release the grip on your weapon hand away from your shoulder.
 
 | Left controller | Right controller |
@@ -59,7 +61,7 @@ The attic toy pistol in *A Thief’s End* uses the game’s own reload. Release 
 | Launcher tab | Settings |
 | --- | --- |
 | **Rendering** | Choose first-person **Full VR** or play on a virtual screen in **3D Cinema Game**. **Stereoscopic Cinema** adds depth to rendered cutscenes in Full VR. Raise **Render target scale** for a sharper image or lower it for better performance. **DLSS Frame Generation (2×)** generates an extra frame between rendered frames. **Disable Cracktro** skips the startup intro. |
-| **Movement** | Choose crouch behavior, movement direction, and snap or smooth turning. Select your **Left Hand Mode** layout here. Increase **Stick deadzone** if you move or turn with the sticks at rest. Adjust **Index grip pressure** to set how firmly you must squeeze an Index controller to activate its grip. |
+| **Movement** | **Hold trigger on rope** controls ropes with the left trigger (see Controller bindings). Choose crouch behavior, movement direction, and snap or smooth turning. Select your **Left Hand Mode** layout here. Increase **Stick deadzone** if you move or turn with the sticks at rest. Adjust **Index grip pressure** to set how firmly you must squeeze an Index controller to activate its grip. |
 | **VR Options** | **Body Visibility** in Full VR defaults to **Body IK**, which shows your tracked arms and hands. Choose **Hands Only** to hide sleeves and accessories and see just your hands. **Virtual gunstock** steadies a two-handed long gun near your shoulder. **Fast weapon switch** speeds up stick-based weapon changes in *A Thief’s End*. **Original Gun Accuracy** uses the game’s weapon spread. Enable **Manual reload** for physical reloading. **Gun Laser** defaults to on and shows the laser with a two-handed grip in Full VR. In 3D Cinema Game the laser is always enabled. Toggle **Game HUD** to show or hide in-game indicators. |
 | **Cheats** | **God Mode** protects against damage. **Infinite Ammo** preserves reserve ammo. **No Reload** lets you keep firing. **Stealth Mode** makes enemies less likely to see you. They can still hear you. |
 

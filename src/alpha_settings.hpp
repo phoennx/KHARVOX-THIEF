@@ -24,6 +24,8 @@ struct AlphaSettings {
  bool virtualGunstock{};
  bool manualReload{};
  bool fastWeaponSwitch{true};
+ bool triggerRope{true};
+ float ropeJumpSpeed{1.5f};
  bool originalGunAccuracy{};
  bool forcedCover{};
  bool crouchToggle{};
@@ -56,6 +58,8 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  s.leftLayout=leftLayoutForGame(gameBinary(),!cinemaGame()&&s.firstPerson&&s.controllers&&!alphaFlatTestEnabled(),layout);
  s.manualReload=alphaFlag("THIEF_MANUAL_RELOAD",false);
  s.fastWeaponSwitch=alphaFlag("THIEF_FAST_WEAPON_SWITCH",true);
+ s.triggerRope=alphaFlag("THIEF_TRIGGER_ROPE",true);
+ s.ropeJumpSpeed=alphaNumber("THIEF_ROPE_JUMP_MIN_SPEED",1.5f,0,6);
  s.originalGunAccuracy=alphaFlag("THIEF_ORIGINAL_GUN_ACCURACY",false);
  s.forcedCover=alphaFlag("THIEF_FORCED_COVER",false);
  s.crouchToggle=alphaFlag("THIEF_CROUCH_TOGGLE",false);
@@ -77,7 +81,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  if(cinemaGame()){
   s.firstPerson=s.roomscale=s.blockMouse=s.controllers=s.independentAim=false;
   s.physicalMelee=s.snapTurn=s.directWalking=s.menuPointer=s.armIK=s.stableUpperBody=false;
-  s.virtualGunstock=s.manualReload=s.fastWeaponSwitch=s.forcedCoverCamera=false;
+  s.virtualGunstock=s.manualReload=s.fastWeaponSwitch=s.triggerRope=s.forcedCoverCamera=false;
   s.originalGunAccuracy=s.forcedCover=s.stereoscopicCinema=true;
   s.bodyVisibility=BodyVisibility::FullBody;s.scale=1;
  }
