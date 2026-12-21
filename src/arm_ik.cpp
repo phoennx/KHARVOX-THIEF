@@ -89,6 +89,11 @@ bool weaponWrist(const NativePlayerSample& p,uintptr_t anim,uintptr_t names,unsi
  const unsigned main=weaponHand(p.body);
  if(!main&&!controllerWeaponPrimaryAttached(p,weapon))return false;
  Pose aim;if(!(lostLegacy()?lostLegacyHand(p,main,true,aim):firstPersonHand(main,true,aim)))return false;
+ // Gun angle: held like a pistol, a controller's aim ray points above the
+ // hand's natural line, so the owner had to tip the wrist forward to aim
+ // level. Lower a one-handed sidearm's barrel (native +X pitch lowers +Z).
+ if(controllerWeaponSlot(p,weapon)==0&&alphaSettings().pistolAimPitchDegrees!=0)
+  aim.orientation=circlevr::normalize(aim.orientation*Quat::fromAxisAngle({1,0,0},alphaSettings().pistolAimPitchDegrees*.01745329252f));
  uintptr_t loc{},entries{};unsigned locCount{};
  if(!readField(weapon+0x1e0,loc)||!readField(loc+4,locCount)||!locCount||locCount>128||!readField(loc+8,entries))return false;
  // Qualify a root-bone muzzle locator: the current pistol's native asset is
