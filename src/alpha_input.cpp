@@ -113,13 +113,15 @@ std::atomic<int> flatMouseSource{}; // 0 unknown, 1 raw, 2 cursor; never double 
 safetyhook::InlineHook* ropeActionQuery{};
 RopeSwingInput ropeSwingInput;std::mutex ropeSwingMutex;std::atomic<bool> ropeActionReady{};
 // Input thread only. Also read by applyCommunityTraversal in the same poll.
-GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
+GripRopeContext gripRopeContext;GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
 // The left grip throws and holds the rope: swing with the stick, add the left
 // trigger to climb, let go of a free rope to jump forward. A firearm held by
 // the left grip (two-hand support) has priority over the rope.
 struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{},thrown{};};
-GripRopeFrame updateGripRope(const NativePlayerSample& player,bool holdEnabled,bool throwEnabled,bool firearm,
+GripRopeFrame updateGripRope(const NativePlayerSample& player,bool enabled,bool throwEnabled,bool firearm,
  const hands::Snapshot& sample,const hands::Snapshot& physical,const MotionMappingOptions& options,uint64_t now){
+ const bool holdEnabled=gripRopeContext.update(enabled,player.state,playerIdentity(player));
+ if(holdEnabled)throwEnabled=false;
  GripRopeFrame frame;frame.holdEnabled=holdEnabled;
  // Only a weapon actually in the hand competes for the left grip; the
  // selected weapon is still "active" while holstered on the back or hip.
@@ -951,7 +953,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
    mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
   if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
   const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&vr&&firstPersonActive()&&mapped.valid&&!mapped.dpadLayer;
-  const auto gripRope=updateGripRope(actor,gripRopeSetting&&ropeActionReady&&attachedRope(actor.state),
+  const auto gripRope=updateGripRope(actor,gripRopeSetting&&ropeActionReady,
    gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(actor.state)&&!groundRope&&!nativeHands&&
    !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(actor)&&!manualCockingReserved(actor),
    firearm,sample,physical,options,now);
@@ -1121,7 +1123,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  freeCoverControls(player,sample,xr,gameplay&&!nativeHands);
  const bool ropeControls=gameplay&&ropeActionReady.load()&&attachedRope(player.state)&&firstPersonActive();
  const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&gameplay&&firstPersonActive()&&valid&&!mapped.dpadLayer&&!scene.document;
- const auto gripRope=updateGripRope(player,gripRopeSetting&&ropeControls,
+ const auto gripRope=updateGripRope(player,gripRopeSetting&&ropeActionReady,
   gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(player.state)&&!groundRope&&!nativeHands&&
   !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(player)&&!manualCockingReserved(player),
   firearm,sample,physical,options,now);

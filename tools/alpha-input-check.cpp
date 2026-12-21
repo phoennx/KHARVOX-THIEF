@@ -1671,7 +1671,12 @@ int main(int argc,char** argv){try{
    s.hands[1].tracked=false;require(!step().aim,"lost weapon hand stops aiming");s.hands[1].tracked=true;
    require(!step().aim,"half-held grip does not aim after tracking loss");
    aimGrip(1);require(step().aim,"tracked weapon grip aims again");
+   s.hands[0].trigger=1;r=step();require(r.mode==GripRopeMode::Climb&&!r.aim,"climbing goes before aiming");
+   s.hands[0].trigger=0;require(step().aim,"aim returns after the climb");
    require(!step(0,false).aim,"no aim off the rope");
+   require(!step().aim,"a grip held into the rope keeps the swing");
+   s.hands[1].trigger=1;require(step().aim,"the trigger with a held grip aims");
+   s.hands[1].trigger=0;require(step().aim,"the aim stays until the grip is released");
    aimGrip(0);grip(0);require(!step().aim,"released weapon grip stops aiming");
   }
   // Throwing: a fresh left-grip press holds native LB; a weapon grip wins.
@@ -1739,6 +1744,15 @@ int main(int argc,char** argv){try{
    require(swing.aiming(7,9,s,now)&&!swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"aim alone is published for the hook");
    require(!swing.aiming(8,9,s,now)&&!swing.aiming(7,9,s,now+101),"other actor or stale input cannot aim");
    require(!ropeClimbAction(false,state,0,0,false),"aim (native LT ignored) is not a climb");
+  }
+  {
+   GripRopeContext context;const NativeObjectIdentity a{1,2},b{3,4};
+   constexpr auto rope=".?AVFreeRope@Player@@",edge=".?AVEdgeAimNew@Player@@",jump=".?AVJump@Player@@";
+   require(!context.update(true,edge,a),"a ledge aim is not a rope");
+   require(context.update(true,rope,a)&&context.update(true,edge,a)&&context.update(true,edge,a)&&context.update(true,rope,a),"native rope aim stays on the rope");
+   require(!context.update(true,edge,b),"another actor does not inherit the rope");
+   require(context.update(true,rope,a)&&!context.update(true,jump,a)&&!context.update(true,edge,a),"leaving the rope ends its aim context");
+   require(context.update(true,rope,a)&&!context.update(false,edge,a)&&!context.update(true,edge,a),"suspended controls end the rope context");
   }
   {
    RopeInstantRelease release;
