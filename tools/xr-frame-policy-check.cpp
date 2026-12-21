@@ -197,7 +197,9 @@ int main(int argc,char** argv){try{
  bridgeCheck();
  hotkeyCheck();
  require(thief::xrRuntimePacesCompletedFrames("Oculus"),"Meta must own successful frame pacing");
- for(auto runtime:{"VirtualDesktopXR","SteamVR/OpenXR","","unknown"})
+ require(thief::xrRuntimePacesCompletedFrames("VirtualDesktopXR"),"Virtual Desktop must own successful frame pacing");
+ require(!thief::xrRuntimePacesCompletedFrames("VirtualDesktopXR",false,true),"Virtual Desktop FrameGen keeps the guard");
+ for(auto runtime:{"SteamVR/OpenXR","","unknown"})
   require(!thief::xrRuntimePacesCompletedFrames(runtime),"other and unknown runtime guards remain unchanged");
  const double period=1000.0/90;
  for(double hz:{72.,90.,120.,144.}){
