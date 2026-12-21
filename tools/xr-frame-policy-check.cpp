@@ -156,6 +156,8 @@ int main(int argc,char** argv){try{
  require(thief::xrFreshWaitBudget(100,0,11.111,1.5,false)<6,"missing conversion uses bounded fallback");
  require(thief::xrFreshWaitBudget(100,111,0,1.5,true)==0,"invalid period declines wait");
  require(thief::xrFreshWaitBudget(100,111,11.111,8,true)<3,"expensive copy reduces waiting");
+ require(thief::xrPoseTime(1000,14,true)==1014,"next-frame pair is posed for the frame that shows it");
+ require(thief::xrPoseTime(1000,14,false)==1000&&thief::xrPoseTime(1000,0,true)==1000,"same-frame routes and unknown periods keep the frame time");
  require(thief::xrRetainRealPair(false,false,false,true,true),"complete native real pair may repeat");
  require(!thief::xrRetainRealPair(false,true,false,true,true)&&!thief::xrRetainRealPair(false,false,true,true,true),"no filler in generated sequence");
  require(!thief::xrRetainRealPair(false,false,false,false,true)&&!thief::xrRetainRealPair(false,false,false,true,false),"route/epoch invalidates retention");

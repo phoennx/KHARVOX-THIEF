@@ -64,6 +64,11 @@ struct XrDisplayCadence {
   return reportedPeriod?reportedPeriod:fastestObserved?fastestObserved:predicted;
  }
 };
+// Display time to predict tracked poses for. A display-paced pair is released
+// by this frame but shown by the next one, one refresh later.
+constexpr int64_t xrPoseTime(int64_t display,int64_t period,bool shownNextFrame){
+ return shownNextFrame&&period>0?display+period:display;
+}
 struct XrFrameSubmissionPlan {
  bool endFrame{};
  uint32_t layerCount{};
