@@ -224,10 +224,7 @@ void Transport::run() {
  HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  try {
   D3D12_COMMAND_QUEUE_DESC presentationDesc{};presentationDesc.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
-  // Experiment: THIEF_XR_AB cycles copy queue (bit 0) and runtime pacing (bit 1) inside one session.
-  const bool pacingAb=thief::alphaFlag("THIEF_XR_AB",false),ownQueue=pacingAb||thief::alphaFlag("THIEF_XR_QUEUE",false);
-  if(ownQueue)presentationDesc.Priority=D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
-  if(ownQueue||thief::alphaSettings().cinemaRoom)check(device->CreateCommandQueue(&presentationDesc,IID_PPV_ARGS(&presentationQueue)),"independent XR queue");
+  if(thief::alphaSettings().cinemaRoom)check(device->CreateCommandQueue(&presentationDesc,IID_PPV_ARGS(&presentationQueue)),"independent XR queue");
   else presentationQueue=queue;
   check(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&presentationFence)),"independent XR fence");
   wchar_t bootstrapName[256]{};const auto bootstrapLength=GetEnvironmentVariableW(L"THIEF_ROOM_BOOTSTRAP",bootstrapName,256);
@@ -400,16 +397,6 @@ void Transport::run() {
   logf("XR Debug Hotkeys=%d; F4 overlay/F9 recenter always enabled; F10=%s",debugHotkeysEnabled(),debugHotkeysEnabled()?"diagnostic stop (foreground game; restart required)":"ignored by mod, available for external overlays");
   thief::beginVrPresence();
   logf("XR frame policy externalOFXR=%d: complete pre-visible synchronization; external bridge closes every frame, native route fresh images only",externalFrameLoop);
-  if(!runtimePacesCompletedFrames)runtimePacesCompletedFrames=thief::alphaFlag("THIEF_XR_RUNTIME_PACING",false);
-  const bool runtimePacingDefault=runtimePacesCompletedFrames;unsigned abWindow{};
-  auto selectAb=[&]{
-   if(!pacingAb||abWindow++%4)return;
-   constexpr unsigned order[]{0,1,3,2};const unsigned mode=order[abWindow/4%4];
-   stereoPresenter->useQueue(mode&1?presentationQueue.Get():queue.Get());runtimePacesCompletedFrames=runtimePacingDefault||(mode&2);
-   logf("XR AB mode=%u copyQueue=%s pacing=%s",mode,mode&1?"own-high":"game",mode&2?"runtime":"timer");
-  };
-  selectAb();
-  logf("XR queue own=%d ab=%d",ownQueue,pacingAb);
   logf("XR wall-clock pacing guard=%s; completed Meta/OFXR frames use xrWaitFrame directly",runtimePacesCompletedFrames?"discard retries only":"all frames (VDXR/unknown runtime)");
   logf("XR phase pacing: intended deadlines, bounded1ms/10%% lateness correction; long stalls rebase, Meta completed frames bypass; CPU submission intervals logged separately");
   while(!disabled) {
@@ -774,10 +761,9 @@ void Transport::run() {
     const double elapsed=thief::performanceMs(loopMarks[0]-loopTiming.since);
     logf("XR cadence loopHz=%.3f displayHz=%.3f predictedHz=%.3f guard=%.3f prefetch=%.3f ms; runtimePacesCompletedFrames=%d",elapsed>0?(n-1)*1000/elapsed:0,1e9/pacingPeriod,1e9/fs.predictedDisplayPeriod,loopTiming.guardMs/n,loopTiming.prefetchMs/n,runtimePacesCompletedFrames);
     const auto percentiles=outputTiming.percentiles();const auto& real=outputTiming.real;const auto& generated=outputTiming.generated;
-    logf("XR output late=%u of %u (over 1.5 refresh)",outputTiming.late(pacingPeriod/1e6*1.5),outputTiming.samples);
     logf("XR output intervals samples=%u overflow=%u p50=%.3f p95=%.3f p99=%.3f ms; beforeReal=(n%u mean%.3f min%.3f max%.3f) beforeGenerated=(n%u mean%.3f min%.3f max%.3f); guardWakeLateMean=%.3f peak=%.3f rebases=%u; CPU successful EndFrame spacing, not headset scanout",outputTiming.samples,outputTiming.overflow,percentiles[0],percentiles[1],percentiles[2],real.count,real.mean(),real.minimum,real.maximum,generated.count,generated.mean(),generated.minimum,generated.maximum,loopTiming.guardLateMs/n,loopTiming.guardLatePeak,loopTiming.rebases);
     outputTiming.clearWindow();
-    loopTiming={};selectAb();
+    loopTiming={};
    }
    const unsigned metricPresentation=visible&&nativeStereoPresentationConfigured()?thief::stereoPresentation(routeScene):0;
    const bool submittedStereo=delivered&&pairReady&&baseLayerCount>environmentLayers;

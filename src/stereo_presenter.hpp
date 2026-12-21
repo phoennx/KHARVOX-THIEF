@@ -51,7 +51,7 @@ template<class Api> class StereoPresenter {
  std::shared_ptr<const thief::StereoPair> held;
  bool safe{true};
  std::array<XrCompositionLayerProjectionView,2> projectionViews{};
- struct TransferTiming {int64_t since{};unsigned samples{};std::array<double,7> sum{};double gpuPeak{};unsigned gpuSlow{};} transferTiming;
+ struct TransferTiming {int64_t since{};unsigned samples{};std::array<double,7> sum{};} transferTiming;
  XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
  std::array<XrCompositionLayerQuad,2> cinemaQuads{};
  void ensureSwapchain(unsigned eye,UINT width,UINT height){
@@ -79,8 +79,6 @@ template<class Api> class StereoPresenter {
   logf("XR retained eye allocation eye=%u size=%ux%u count=%u setupMs=%.3f; cinema/gameplay share allocation",eye,width,height,++allocations[eye],thief::performanceMs(thief::performanceTick()-started));
  }
 public:
- // XR thread, between frames: every submitted copy has already completed.
- void useQueue(ID3D12CommandQueue* q){queue=q;transferTiming={};}
  StereoPresenter(Api& a,XrSession s,XrSpace sp,ID3D12Device* d,ID3D12CommandQueue* q,DXGI_FORMAT format,const XrViewConfigurationView* recommendations)
  :xr(a),session(s),space(sp),device(d),queue(q),targetFormat(format){for(unsigned i=0;i<2;++i)this->recommendations[i]=recommendations[i];
   menuReadback[0].requestSuffix=L".menu-pair-request";
@@ -319,9 +317,8 @@ public:
    mark(6);
    if(!transferTiming.since)transferTiming.since=stamp;
    ++transferTiming.samples;for(unsigned i=0;i<elapsed.size();++i)transferTiming.sum[i]+=elapsed[i];
-   transferTiming.gpuPeak=std::max(transferTiming.gpuPeak,elapsed[5]);transferTiming.gpuSlow+=elapsed[5]>3;
    if(thief::performanceMs(stamp-transferTiming.since)>=5000){
-    auto& t=transferTiming;logf("XR transfer timing samples=%u setup=%.3f acquire=%.3f xrImageWait=%.3f record=%.3f submit=%.3f gpuFenceWait=%.3f release=%.3f ms; gpuFencePeak=%.3f over3ms=%u; CPU wall, GPU wait includes preceding queue work",t.samples,t.sum[0]/t.samples,t.sum[1]/t.samples,t.sum[2]/t.samples,t.sum[3]/t.samples,t.sum[4]/t.samples,t.sum[5]/t.samples,t.sum[6]/t.samples,t.gpuPeak,t.gpuSlow);t={};t.since=stamp;
+    auto& t=transferTiming;logf("XR transfer timing samples=%u setup=%.3f acquire=%.3f xrImageWait=%.3f record=%.3f submit=%.3f gpuFenceWait=%.3f release=%.3f ms; CPU wall, GPU wait includes preceding queue work",t.samples,t.sum[0]/t.samples,t.sum[1]/t.samples,t.sum[2]/t.samples,t.sum[3]/t.samples,t.sum[4]/t.samples,t.sum[5]/t.samples,t.sum[6]/t.samples);t={};t.since=stamp;
    }
    accepted=pair->serial;
   }
