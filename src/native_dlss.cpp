@@ -6,6 +6,7 @@
 #include "cinema_trace.hpp"
 #include "stereo_timing.hpp"
 #include "native_color_capture.hpp"
+#include "gpu_performance.hpp"
 #include "native_resolution.hpp"
 #include "scene_state.hpp"
 #include "renderer_path_probe.hpp"
@@ -156,7 +157,9 @@ Result evaluate(ID3D12GraphicsCommandList* list,const void* handle,const void* p
  const bool reset=resetReasons!=0;
  if(reset)setInt(params,"Reset",1);
  const auto evaluationStart=thief::performanceTick();
+ markNativeGpu(list,sample.frame,sample.eye,markDlssBegin);
  const auto result=original(selected);
+ markNativeGpu(list,sample.frame,sample.eye,markDlssEnd);
  const auto evaluationMs=thief::performanceMs(thief::performanceTick()-evaluationStart);
  if(reset)setInt(params,"Reset",gameReset);
  feature.stereoTouched=true;feature.epoch[sample.eye]=sample.epoch;
@@ -165,6 +168,7 @@ Result evaluate(ID3D12GraphicsCommandList* list,const void* handle,const void* p
  // NGX returns it in that state. Copy restores UAV without touching root/PSO/
  // descriptor state; the native caller restores its heaps immediately afterward.
  bool captured=success(result)&&captureNativeUpscaledColor(renderParams,list,output,reinterpret_cast<uintptr_t>(selected),reset,renderWidth,renderHeight,depth,motion,jitterX,jitterY,mvX,mvY,unsigned(flags));
+ markNativeGpu(list,sample.frame,sample.eye,markCaptureEnd);
  if(!success(result)||!captured)feature.epoch[sample.eye]=0;
  thief::CinemaEvent event;event.kind=thief::CinemaEventKind::Dlss;event.frame=sample.frame;event.epoch=sample.epoch;event.object=reinterpret_cast<uintptr_t>(selected);event.related=nativeHandle;event.flags=sample.eye|(unsigned(reset)<<1)|(unsigned(captured)<<2);event.reason=resetReasons;event.value={evaluationMs,double(renderWidth),double(renderHeight),double(outWidth),double(outHeight),double(result)};thief::cinemaTrace(event);
  const auto count=feature.evaluations[sample.eye];

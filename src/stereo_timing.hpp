@@ -6,7 +6,7 @@
 namespace thief {
 inline int64_t performanceTick(){LARGE_INTEGER v{};QueryPerformanceCounter(&v);return v.QuadPart;}
 inline double performanceMs(int64_t ticks){static const double scale=[] {LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return 1000.0/f.QuadPart;}();return ticks*scale;}
-struct RenderPerformance {double interval{},wrapper{},record{},retire{},submission{},gpuWait{},gpuBatches{};uint64_t updated{},gpuUpdated{};};
+struct RenderPerformance {double interval{},wrapper{},record{},retire{},submission{},gpuWait{},gpuBatches{},gpuSpan{},gpuPost{},gpuDlss{};uint64_t updated{},gpuUpdated{};};
 struct SharedRenderPerformance {std::mutex mutex;RenderPerformance value;};
 inline SharedRenderPerformance& renderPerformanceState(){static SharedRenderPerformance s;return s;}
 inline RenderPerformance renderPerformance(){auto& s=renderPerformanceState();std::lock_guard lock(s.mutex);return s.value;}
