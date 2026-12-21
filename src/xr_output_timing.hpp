@@ -27,6 +27,7 @@ struct XrOutputTiming {
   auto at=[&](double p){return intervals[std::min(samples-1,unsigned(std::ceil(samples*p))-1)];};
   return {at(.5),at(.95),at(.99)};
  }
+ unsigned late(double limit)const{return unsigned(std::count_if(intervals.begin(),intervals.begin()+samples,[&](double dt){return dt>limit;}));}
  void clearWindow(){real={};generated={};samples=overflow=0;}
 };
 }

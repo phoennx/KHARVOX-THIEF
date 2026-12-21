@@ -305,7 +305,7 @@ void Transport::run() {
     logf("XR active runtime=%s version=%llu",properties.runtimeName,properties.runtimeVersion);
     pimaxRuntime=std::strstr(properties.runtimeName,"Pimax")!=nullptr;
     thief::deliberateArmJump=pimaxRuntime||std::strstr(properties.runtimeName,"VirtualDesktop")||std::strstr(properties.runtimeName,"Virtual Desktop");
-    runtimePacesCompletedFrames=thief::xrRuntimePacesCompletedFrames(properties.runtimeName,externalFrameLoop);
+    runtimePacesCompletedFrames=thief::xrRuntimePacesCompletedFrames(properties.runtimeName,externalFrameLoop,thief::frameGenerationRequested());
    }
   }
   XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XrSystemId system{};
@@ -397,7 +397,7 @@ void Transport::run() {
   logf("XR Debug Hotkeys=%d; F4 overlay/F9 recenter always enabled; F10=%s",debugHotkeysEnabled(),debugHotkeysEnabled()?"diagnostic stop (foreground game; restart required)":"ignored by mod, available for external overlays");
   thief::beginVrPresence();
   logf("XR frame policy externalOFXR=%d: complete pre-visible synchronization; external bridge closes every frame, native route fresh images only",externalFrameLoop);
-  logf("XR wall-clock pacing guard=%s; completed Meta/OFXR frames use xrWaitFrame directly",runtimePacesCompletedFrames?"discard retries only":"all frames (VDXR/unknown runtime)");
+  logf("XR wall-clock pacing guard=%s; completed Meta/VDXR/OFXR frames use xrWaitFrame directly",runtimePacesCompletedFrames?"discard retries only":"all frames (FrameGen on VDXR/unknown runtime)");
   logf("XR phase pacing: intended deadlines, bounded1ms/10%% lateness correction; long stalls rebase, Meta completed frames bypass; CPU submission intervals logged separately");
   while(!disabled) {
    if(loadingRoom.valid()&&loadingRoom.wait_for(std::chrono::seconds(0))==std::future_status::ready){
@@ -429,8 +429,8 @@ void Transport::run() {
     }ev={XR_TYPE_EVENT_DATA_BUFFER};
    }
    if(!running){thief::clearMenuPointer();Sleep(20);continue;}
-   // VDXR needs the bound across fresh/discard transitions. Meta's successful
-   // frames are already paced by WaitFrame; only abandoned frames need a guard.
+   // Successful Meta and Virtual Desktop frames are already paced by WaitFrame;
+   // only abandoned frames need a guard there.
    const auto guardStart=thief::performanceTick();
    {
     const auto remaining=phaseGuard.delay(thief::performanceMs(guardStart),thief::performanceMs(previousLoopStart),retryPeriodMs,
@@ -761,6 +761,7 @@ void Transport::run() {
     const double elapsed=thief::performanceMs(loopMarks[0]-loopTiming.since);
     logf("XR cadence loopHz=%.3f displayHz=%.3f predictedHz=%.3f guard=%.3f prefetch=%.3f ms; runtimePacesCompletedFrames=%d",elapsed>0?(n-1)*1000/elapsed:0,1e9/pacingPeriod,1e9/fs.predictedDisplayPeriod,loopTiming.guardMs/n,loopTiming.prefetchMs/n,runtimePacesCompletedFrames);
     const auto percentiles=outputTiming.percentiles();const auto& real=outputTiming.real;const auto& generated=outputTiming.generated;
+    logf("XR output late=%u of %u (over 1.5 refresh)",outputTiming.late(pacingPeriod/1e6*1.5),outputTiming.samples);
     logf("XR output intervals samples=%u overflow=%u p50=%.3f p95=%.3f p99=%.3f ms; beforeReal=(n%u mean%.3f min%.3f max%.3f) beforeGenerated=(n%u mean%.3f min%.3f max%.3f); guardWakeLateMean=%.3f peak=%.3f rebases=%u; CPU successful EndFrame spacing, not headset scanout",outputTiming.samples,outputTiming.overflow,percentiles[0],percentiles[1],percentiles[2],real.count,real.mean(),real.minimum,real.maximum,generated.count,generated.mean(),generated.minimum,generated.maximum,loopTiming.guardLateMs/n,loopTiming.guardLatePeak,loopTiming.rebases);
     outputTiming.clearWindow();
     loopTiming={};
