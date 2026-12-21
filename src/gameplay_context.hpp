@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <string_view>
 
 namespace thief {
@@ -47,6 +49,20 @@ constexpr BodyContext classifyNativeBody(std::string_view state) {
  if(nativePlayerState(state)&&!nonGameplayPlayerState(state))return BodyContext::GenericGameplay;
  return BodyContext::Unknown;
 }
+// Native rope aim leaves FreeRope/WallRope for EdgeAimNew, also the ledge-aim
+// state, while the player still hangs on the rope. Entered straight from a
+// rope it stays a rope: same eye, no view turn, and the same grip controls.
+// Safe from any observer thread; an unreadable state changes nothing.
+class RopeAimState {
+ std::atomic<uintptr_t> rope{};
+public:
+ bool update(std::string_view state,uintptr_t actor){
+  if(state.empty()||!actor)return false;
+  if(state==".?AVFreeRope@Player@@"||state==".?AVWallRope@Player@@"){rope.store(actor,std::memory_order_relaxed);return false;}
+  if(state==".?AVEdgeAimNew@Player@@")return rope.load(std::memory_order_relaxed)==actor;
+  rope.store(0,std::memory_order_relaxed);return false;
+ }
+};
 constexpr const char* bodyContextName(BodyContext body) {
  switch(body) {
  case BodyContext::OnFoot:return "on-foot";

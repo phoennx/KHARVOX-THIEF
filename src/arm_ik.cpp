@@ -294,7 +294,7 @@ void update(safetyhook::Context& c){
   return;
  }
  const bool driving=alphaSettings().gestureTraversal&&!strcmp(p.state,".?AVDrive@Player@@");
- if(!driving&&!(alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state))&&
+ if(!driving&&!armedHangingControls(p)&&
     !trackedFirstPersonArms(p.body,p.state)){
   static std::atomic<uint64_t> next{};const auto now=GetTickCount64();auto due=next.load();
   if(now>=due&&next.compare_exchange_strong(due,now+2000))logf("ALPHA native contact arms state=%s body=%s; controller IK bypassed, native holds retained",p.state,bodyContextName(p.body));

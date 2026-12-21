@@ -639,7 +639,7 @@ uint64_t lastLegacyShotTick(){return observedShotTick.load(std::memory_order_rel
 bool nativeControllerMuzzle(circlevr::Pose& out,uintptr_t expected){
  if(!alphaSettings().independentAim||alphaFlatTestEnabled()||!(lostLegacy()?lostLegacyFirstPersonActive():firstPersonActive()))return false;
  const auto p=observeNativePlayer();
- const bool ledge=alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state);
+ const bool ledge=armedHangingControls(p);
  if(!ledge&&!controllerWeaponState(p.body,p.state))return false;
  circlevr::Pose tracking;if(!(lostLegacy()?lostLegacyHand(p,weaponHand(p.body),true,tracking):firstPersonHand(weaponHand(),true,tracking)))return false;
  const auto weapon=activeControllerWeapon(p);if(!weapon||(expected&&expected!=weapon))return false;

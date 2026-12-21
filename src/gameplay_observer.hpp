@@ -15,9 +15,13 @@ struct NativePlayerSample {
  uint32_t generation{}; float root[3]{},rootRotation[4]{}; bool rootValid{},rootRotationValid{};
  NativeParentSample parent;
  BodyContext body{BodyContext::Unknown};
+ bool ropeAim{}; // EdgeAimNew entered from a rope (Grip rope); body=Rope
  char state[80]{}, moveMode[80]{};
 };
 NativePlayerSample observeNativePlayer();
+// States where only the firing hand leaves the hold: ledges with Free Climb,
+// and the native rope aim with Grip rope.
+bool armedHangingControls(const NativePlayerSample&);
 NativePlayerSample observeNativePlayer(uintptr_t manager,bool detailed=true);
 // Native ledge contact cache, not the animation-driven actor origin. It can
 // switch to the destination during an Edge-internal transfer; callers must

@@ -629,7 +629,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // still be at a holster or the opposite hand. Do not learn that transition.
  if(!controllerWeaponPrimaryAttached(p,weapon))return;
  uint32_t type{};if(lostLegacy()&&readField(weapon+0x860,type))modelGrip_=legacyGripFit(equippedLegacyAttachmentType(weapon,type));
- if(!(alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state))&&
+ if(!armedHangingControls(p)&&
     !trackedFirstPersonArms(p.body,p.state))return;
  if(!ensureLayout(p,anim,skeleton,asset))return;
  if(s.primarySide!=main){s.profiles.clear();s.primarySide=main;}
