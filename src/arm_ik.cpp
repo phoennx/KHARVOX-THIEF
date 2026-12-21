@@ -390,11 +390,10 @@ void update(safetyhook::Context& c){
  if(!magazinePress&&grabReady&&std::isfinite(squeeze)&&squeeze>=(support.grab.down?supportThreshold*.65f:supportThreshold))manualCockingYieldToSupport(p);
  const bool ammoReserved=magazinePress||manualCockingReserved(p);
  // Once the hand holds the handguard it stays on it until the grip is let
- // go: the weapon follows that hand, so its distance to the controller-aimed
- // weapon no longer means anything. Only pulling the hand far along the
- // barrel from where it took hold releases it.
+ // go, however far the hands move apart (owner's request): the weapon
+ // follows that hand, and arm IK clamps an out-of-reach support wrist.
  const bool holding=support.grab.latched&&support.grabCaptured;
- const bool outside=holding?std::abs(span-circlevr::length(support.grabLocal))>.30f*alphaSettings().scale:distance>releaseDistance;
+ const bool outside=!holding&&distance>releaseDistance;
  if(fresh||!inputValid)support.grab.update(inputValid,squeeze,supportThreshold,grabReady&&(holding||distance<=capture),ammoReserved,grabReady&&outside);
  const bool latched=support.grab.latched;
  if(!latched)support.grabCaptured=false;
