@@ -1592,86 +1592,134 @@ int main(int argc,char** argv){try{
   require(!freshStrugglePrompt({7,3,100,false},7,3,100)&&!freshStrugglePrompt({},7,3,100),"inactive or missing native query never shows hint");
   puts("Struggle: swapped Quest/Index X/A escape and Y/B D-pad, grip/focus/profile/session gates, native menu preservation and prompt lifetime passed (offline only).");return 0;
  }
- if(argc==2&&!strcmp(argv[1],"--trigger-rope")){
+ if(argc==2&&!strcmp(argv[1],"--grip-rope")){
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
    MotionMappingOptions options;
-   TriggerRopeInput rope;auto s=neutral(profile);uint64_t now=1000;circlevr::Vec3 eye{};
+   GripRopeInput rope;auto s=neutral(profile);uint64_t now=1000;circlevr::Vec3 eye{};bool weapon{};
    // Each step is 20 ms; the eye moves at speed m/s along X.
    auto step=[&](float speed=0,bool enabled=true,bool freeRope=true,NativeObjectIdentity who={7,9}){
-    now+=20;s.tick=now;eye.x+=speed*.02f;return rope.update(enabled,freeRope,who,s,options,true,eye,1.5f,now);
+    now+=20;s.tick=now;eye.x+=speed*.02f;return rope.update(enabled,freeRope,who,s,options,weapon,true,eye,1.5f,now);
    };
    auto trigger=[&](float v){s.hands[0].trigger=v;};
-   auto grip=[&](bool down){s.hands[0].squeeze=down?1.f:0.f;s.hands[0].squeezeForce=down?.3f:0.f;};
-   require(step().mode==TriggerRopeMode::None,"no trigger, no rope mode");
-   trigger(.6f);auto r=step();require(r.mode==TriggerRopeMode::Swing&&!r.jump,"held trigger swings");
-   trigger(.4f);require(step().mode==TriggerRopeMode::Swing,"trigger hysteresis keeps the hold");
-   grip(true);require(step().mode==TriggerRopeMode::Climb,"trigger and grip climb");
-   grip(false);require(step().mode==TriggerRopeMode::Swing,"grip release returns to swing");
+   auto grip=[&](float v){s.hands[0].squeeze=v;s.hands[0].squeezeForce=v*.3f;};
+   require(step().mode==GripRopeMode::None,"no grip, no rope mode");
+   grip(1);auto r=step();require(r.mode==GripRopeMode::Swing&&!r.jump,"held grip swings");
+   grip(.5f);require(step().mode==GripRopeMode::Swing,"grip hysteresis keeps the hold");
+   grip(1);trigger(.6f);require(step().mode==GripRopeMode::Climb,"grip and trigger climb");
+   trigger(.4f);require(step().mode==GripRopeMode::Climb,"trigger hysteresis keeps climbing");
+   trigger(0);require(step().mode==GripRopeMode::Swing,"trigger release returns to swing");
+   trigger(.8f);grip(0);require(step().mode==GripRopeMode::None,"trigger alone does not hold the rope");
+   trigger(0);
    // Hanging still: release never drops the player.
-   for(int i=0;i<10;++i)step();
-   trigger(0);r=step();require(r.mode==TriggerRopeMode::None&&!r.jump,"release without swing speed keeps the rope");
+   grip(1);for(int i=0;i<10;++i)step();
+   grip(0);r=step();require(r.mode==GripRopeMode::None&&!r.jump,"release without swing speed keeps the rope");
    // Swinging: release jumps, for one bounded pulse.
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
-   trigger(0);r=step();require(r.jump&&r.mode==TriggerRopeMode::Swing,"release while swinging jumps forward");
+   grip(1);for(int i=0;i<10;++i)step(5);
+   grip(0);r=step();require(r.jump&&r.mode==GripRopeMode::Swing,"release while swinging jumps forward");
    require(step().jump,"jump pulse lasts more than one poll");
    for(int i=0;i<6;++i)step();
    require(!step().jump&&!rope.jumping(now),"jump pulse ends");
    // Apex: speed is zero at the moment of release, but the swing was recent.
-   trigger(.8f);for(int i=0;i<10;++i)step(5);for(int i=0;i<20;++i)step(0);
-   trigger(0);require(step().jump,"release at the top of a recent swing jumps");
+   grip(1);for(int i=0;i<10;++i)step(5);for(int i=0;i<20;++i)step(0);
+   grip(0);require(step().jump,"release at the top of a recent swing jumps");
    for(int i=0;i<10;++i)step();
    // Momentum memory expires.
-   trigger(.8f);for(int i=0;i<10;++i)step(5);for(int i=0;i<80;++i)step(0);
-   trigger(0);require(!step().jump,"old swing speed does not allow a jump");
+   grip(1);for(int i=0;i<10;++i)step(5);for(int i=0;i<80;++i)step(0);
+   grip(0);require(!step().jump,"old swing speed does not allow a jump");
    // Quick tap: no jump.
-   for(int i=0;i<10;++i)step(5);trigger(.8f);step(5);trigger(0);
+   for(int i=0;i<10;++i)step(5);grip(1);step(5);grip(0);
    require(!step(5).jump,"tap shorter than the minimum hold does not jump");
-   // Climbing release does not jump.
-   trigger(.8f);grip(true);for(int i=0;i<10;++i)step(5);
-   trigger(0);require(!step(5).jump,"release while climbing does not jump");
-   grip(false);step();
+   // Releasing the grip while climbing also lets go: it is the same hold.
+   grip(1);trigger(.8f);for(int i=0;i<10;++i)step(5);
+   grip(0);require(step(5).jump,"grip release while climbing jumps too");trigger(0);
+   for(int i=0;i<10;++i)step();
    // Wall rope: holding works, release never jumps.
-   trigger(.8f);for(int i=0;i<10;++i)require(step(5,true,false).mode==TriggerRopeMode::Swing,"wall rope swings with the trigger");
-   trigger(0);require(!step(5,true,false).jump,"wall rope release does not jump");
+   grip(1);for(int i=0;i<10;++i)require(step(5,true,false).mode==GripRopeMode::Swing,"wall rope swings with the grip");
+   grip(0);require(!step(5,true,false).jump,"wall rope release does not jump");
+   // A weapon grip has priority and is never a rope release.
+   grip(1);for(int i=0;i<10;++i)step(5);
+   weapon=true;r=step(5);require(r.mode==GripRopeMode::None&&!r.jump,"left grip on a weapon is not the rope");
+   grip(0);require(!step(5).jump,"releasing the weapon grip does not jump");weapon=false;
    // Losses clear the hold without a jump.
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
+   grip(1);for(int i=0;i<10;++i)step(5);
    s.focused=false;require(!step(5).jump,"focus loss is not a release");s.focused=true;
-   trigger(0);require(!step(5).jump,"release after focus recovery needs a new hold");
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
+   grip(0);require(!step(5).jump,"release after focus recovery needs a new hold");
+   grip(1);for(int i=0;i<10;++i)step(5);
    s.hands[0].tracked=false;require(!step(5).jump,"tracking loss is not a release");s.hands[0].tracked=true;
-   trigger(0);require(!step(5).jump,"release after tracking recovery needs a new hold");
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
-   require(!step(5,false).jump,"leaving the rope (or drawing a gun) is not a release");
-   trigger(0);require(!step(5).jump,"no stale jump after the rope context returns");
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
-   trigger(0);require(!step(5,true,true,{8,9}).jump,"another actor cannot inherit the hold");
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
-   s.session++;trigger(0);require(!step(5).jump,"new XR session cannot inherit the hold");
-   trigger(.8f);for(int i=0;i<10;++i)step(5);
-   s.bindingsEpoch++;trigger(0);require(!step(5).jump,"profile change cannot inherit the hold");
-   trigger(std::numeric_limits<float>::quiet_NaN());require(step().mode==TriggerRopeMode::None,"invalid trigger clears");
-   trigger(0);
+   grip(0);require(!step(5).jump,"release after tracking recovery needs a new hold");
+   grip(1);for(int i=0;i<10;++i)step(5);
+   require(!step(5,false).jump,"leaving the rope is not a release");
+   grip(0);require(!step(5).jump,"no stale jump after the rope context returns");
+   grip(1);for(int i=0;i<10;++i)step(5);
+   grip(0);require(!step(5,true,true,{8,9}).jump,"another actor cannot inherit the hold");
+   grip(1);for(int i=0;i<10;++i)step(5);
+   s.session++;grip(0);require(!step(5).jump,"new XR session cannot inherit the hold");
+   grip(1);for(int i=0;i<10;++i)step(5);
+   s.bindingsEpoch++;grip(0);require(!step(5).jump,"profile change cannot inherit the hold");
+   grip(std::numeric_limits<float>::quiet_NaN());require(step().mode==GripRopeMode::None,"invalid grip clears");
+   grip(0);
   }
-  // RopeSwingInput: trigger modes replace the grip modifier.
+  // Throwing: a fresh left-grip press holds native LB; a weapon grip wins.
+  for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
+   MotionMappingOptions options;GripRopeThrow thrower;auto s=neutral(profile);uint64_t now=1000;
+   bool firearm{},weapon{};
+   auto step=[&](bool enabled=true,NativeObjectIdentity who={7,9}){now+=20;s.tick=now;return thrower.update(enabled,who,s,options,firearm,weapon,now);};
+   auto grip=[&](float v){s.hands[0].squeeze=v;s.hands[0].squeezeForce=v*.3f;};
+   require(!step(),"no grip, no throw");
+   grip(1);require(step()&&step(),"fresh grip throws and holds LB, unarmed");
+   grip(.5f);require(step(),"grip hysteresis keeps LB");
+   grip(0);require(!step(),"grip release releases LB");
+   grip(1);require(!step(false)&&!step(false),"disabled context never throws");
+   require(!step(),"a grip held into the context needs a new press");
+   grip(0);step();grip(1);require(step(),"a new press throws");
+   grip(0);step();
+   firearm=true;grip(1);require(!step()&&!step()&&!step()&&!step(),"armed: wait for the weapon grab");
+   require(step()&&step(),"armed, away from the weapon: the rope after the decision delay");
+   weapon=true;require(!step(),"reaching the weapon with a held grip releases LB");
+   grip(0);weapon=false;step();
+   grip(1);step();weapon=true;
+   for(int i=0;i<10;++i)require(!step(),"a weapon grab latched in the decision window never throws");
+   grip(0);weapon=false;firearm=false;step();
+   grip(1);step();s.focused=false;require(!step(),"focus loss releases LB");s.focused=true;
+   require(!step(),"held grip after focus loss needs a new press");
+   grip(0);step();grip(1);step();require(!step(true,{8,9}),"another actor cannot inherit LB");
+   grip(0);step();grip(1);step();s.hands[0].tracked=false;require(!step(),"tracking loss releases LB");s.hands[0].tracked=true;
+   grip(0);
+  }
+  // The mapper's LT no longer throws with the grip rope; marking and the
+  // unarmed LT interactions keep their own buttons.
+  {
+   MotionMapper mapper;MotionMappingOptions options;options.triggerThrowsRope=false;auto s=neutral(hands::Profile::Touch);uint64_t now=100;
+   auto map=[&](){s.tick=now+=16;return mapper.update(s,InputRoute::Combat,options,now,false,false,false,true);};
+   map();s.hands[0].trigger=.9f;auto m=map();
+   require(!(m.pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)&&!m.ropeTrigger&&m.pad.bLeftTrigger>0,"LT keeps the unarmed trigger, not LB");
+   s.hands[0].trigger=0;map();s.hands[0].upper=true;map();s.hands[0].trigger=.9f;m=map();
+   require((m.pad.wButtons&XINPUT_GAMEPAD_LEFT_THUMB)&&!(m.pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER),"LT+upper still marks");
+   MotionMapper legacy;MotionMappingOptions old;s=neutral(hands::Profile::Touch);now=100;
+   s.tick=now+=16;legacy.update(s,InputRoute::Combat,old,now,false,false,false,true);
+   s.hands[0].trigger=.9f;s.tick=now+=16;m=legacy.update(s,InputRoute::Combat,old,now,false,false,false,true);
+   require((m.pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)&&m.ropeTrigger,"with the grip rope off, LT still throws");
+  }
+  // RopeSwingInput: grip-rope modes replace the either-grip modifier.
   for(const char* state:{".?AVFreeRope@Player@@",".?AVWallRope@Player@@"}){
    MotionMapper mapper;MotionMappingOptions options;RopeSwingInput swing;auto s=neutral(hands::Profile::Touch);uint64_t now=100;
-   auto step=[&](TriggerRopeMode mode){
+   auto step=[&](GripRopeMode mode){
     s.tick=now+=16;auto mapped=mapper.update(s,InputRoute::Gameplay,options,now,false,true);auto pad=mapped.pad;
     swing.update(true,state,7,9,s,mapped,options,pad,now,true,mode);return pad;
    };
-   step(TriggerRopeMode::None);
-   s.hands[1].squeeze=1;auto pad=step(TriggerRopeMode::None);
-   require(!swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"grip alone no longer swings with the trigger rope");
+   step(GripRopeMode::None);
+   s.hands[1].squeeze=1;auto pad=step(GripRopeMode::None);
+   require(!swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"right grip alone does not swing with the grip rope");
    require(!(pad.wButtons&options.rightGrip),"rope grip still sends no RB");
-   s.hands[1].squeeze=0;step(TriggerRopeMode::Swing);
-   require(swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"trigger swing");
-   require(!ropeClimbAction(true,state,0,-1,true),"trigger swing suppresses native climb");
-   step(TriggerRopeMode::Climb);
-   require(!swing.active(7,9,s,now)&&swing.climbing(7,9,s,now),"trigger and grip climb");
+   s.hands[1].squeeze=0;step(GripRopeMode::Swing);
+   require(swing.active(7,9,s,now)&&!swing.climbing(7,9,s,now),"grip swing");
+   require(!ropeClimbAction(true,state,0,-1,true),"grip swing suppresses native climb");
+   step(GripRopeMode::Climb);
+   require(!swing.active(7,9,s,now)&&swing.climbing(7,9,s,now),"grip and trigger climb");
    require(!swing.climbing(8,9,s,now)&&!swing.climbing(7,9,s,now+101),"other actor or stale input cannot climb");
    s.hands[0].tracked=false;require(!swing.climbing(7,9,s,now)&&!swing.active(7,9,s,now),"lost left hand releases the rope mode");
   }
-  puts("Trigger rope: hold/swing, grip climb, forward jump on release with recent swing speed, and loss gates passed (offline only).");return 0;
+  puts("Grip rope: grip throw with weapon priority, hold/swing, trigger climb, forward jump on release with recent swing speed, and loss gates passed (offline only).");return 0;
  }
  if(argc==2&&!strcmp(argv[1],"--rope-swing")){
   for(auto profile:{hands::Profile::Touch,hands::Profile::Index})for(const char* state:{".?AVFreeRope@Player@@",".?AVWallRope@Player@@"}){
