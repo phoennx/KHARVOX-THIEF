@@ -112,14 +112,14 @@ std::atomic<int> flatMouseSource{}; // 0 unknown, 1 raw, 2 cursor; never double 
 safetyhook::InlineHook* ropeActionQuery{};
 RopeSwingInput ropeSwingInput;std::mutex ropeSwingMutex;std::atomic<bool> ropeActionReady{};
 // Input thread only. Also read by applyCommunityTraversal in the same poll.
-GripRopeContext gripRopeContext;GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
+GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
 // The left grip throws and holds the rope: swing with the stick, add the left
 // trigger to climb, let go of a free rope to jump forward. A firearm held by
 // the left grip (two-hand support) has priority over the rope.
 struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{},thrown{};};
 GripRopeFrame updateGripRope(const NativePlayerSample& player,bool enabled,bool throwEnabled,bool firearm,
  const hands::Snapshot& sample,const hands::Snapshot& physical,const MotionMappingOptions& options,uint64_t now){
- const bool holdEnabled=gripRopeContext.update(enabled,player.state,playerIdentity(player));
+ const bool holdEnabled=enabled&&(attachedRope(player.state)||player.ropeAim);
  if(holdEnabled)throwEnabled=false;
  GripRopeFrame frame;frame.holdEnabled=holdEnabled;
  // Only a weapon actually in the hand competes for the left grip; the

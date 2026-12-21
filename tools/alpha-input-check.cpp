@@ -1742,13 +1742,12 @@ int main(int argc,char** argv){try{
    require(!ropeClimbAction(false,state,0,0,false),"aim (native LT ignored) is not a climb");
   }
   {
-   GripRopeContext context;const NativeObjectIdentity a{1,2},b{3,4};
+   RopeAimState aim;
    constexpr auto rope=".?AVFreeRope@Player@@",edge=".?AVEdgeAimNew@Player@@",jump=".?AVJump@Player@@";
-   require(!context.update(true,edge,a),"a ledge aim is not a rope");
-   require(context.update(true,rope,a)&&context.update(true,edge,a)&&context.update(true,edge,a)&&context.update(true,rope,a),"native rope aim stays on the rope");
-   require(!context.update(true,edge,b),"another actor does not inherit the rope");
-   require(context.update(true,rope,a)&&!context.update(true,jump,a)&&!context.update(true,edge,a),"leaving the rope ends its aim context");
-   require(context.update(true,rope,a)&&!context.update(false,edge,a)&&!context.update(true,edge,a),"suspended controls end the rope context");
+   require(!aim.update(edge,1),"a ledge aim is not a rope");
+   require(!aim.update(rope,1)&&aim.update(edge,1)&&aim.update(edge,1)&&!aim.update("",1)&&aim.update(edge,1),"native rope aim stays on the rope");
+   require(!aim.update(edge,2),"another actor does not inherit the rope");
+   require(!aim.update(rope,1)&&!aim.update(jump,1)&&!aim.update(edge,1),"leaving the rope ends its aim context");
   }
   {
    RopeInstantRelease release;

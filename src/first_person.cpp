@@ -818,7 +818,7 @@ bool applyFirstPersonCamera(const NativePlayerSample& player,const SceneSample& 
  // A native ledge catch alone never grants a free hand. The animation
  // and the live inventory must agree on an equipped sidearm first.
  rig.weaponHands=ledgeWeaponContext(player.state)?
-  s.gestureTraversal&&controllerWeaponStartup(player).equipped()&&
+  armedHangingControls(player)&&controllerWeaponStartup(player).equipped()&&
    controllerWeaponSlot(player,activeControllerWeapon(player))==0:
   controllerWeaponState(player.body,player.state)||player.body==BodyContext::MountedWeapon;
  mountedInput(s.firstPerson&&!alphaFlatTestEnabled()&&player.body==BodyContext::MountedWeapon);
@@ -950,7 +950,8 @@ bool applyFirstPersonCamera(const NativePlayerSample& player,const SceneSample& 
  // Edge and OverHeadSwing can alternate at the same pole, with a native
  // reversal already starting in Edge. Follow both in VR, crediting look the
  // user already made and excluding automatic yaw from a held movement ray.
- const bool drivenRope=nativeRopeFacingReady&&!alphaFlatTestEnabled()&&!strcmp(player.state,".?AVFreeRope@Player@@");
+ // Rope aim turns the native body toward its own target; never the view.
+ const bool drivenRope=player.ropeAim||(nativeRopeFacingReady&&!alphaFlatTestEnabled()&&!strcmp(player.state,".?AVFreeRope@Player@@"));
  if(drivenRope)rig.traversal.remaining=0; // also discard an unfinished Grapple/WallRope catch alignment
  const bool attachedVrTurn=rig.edgeInput&&!alphaFlatTestEnabled();
  const bool followTraversalBody=!drivenRope&&(!rig.edgeInput||attachedVrTurn);
@@ -1669,7 +1670,7 @@ bool firstPersonArmTargets(const NativePlayerSample& player,Pose (&poses)[2],boo
   if(carriedHead)*carriedHead={rig.cameraRotation,rig.cameraPosition};
   return tracked[0]||tracked[1];
  }
- const bool armedLedge=alphaSettings().gestureTraversal&&ledgeWeaponContext(player.state);
+ const bool armedLedge=armedHangingControls(player);
  const unsigned firingHand=weaponHand(player.body);
  if(armedLedge&&(!controllerWeaponStartup(player).equipped()||
     controllerWeaponSlot(player,activeControllerWeapon(player))!=0))return false;

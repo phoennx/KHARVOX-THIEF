@@ -1,5 +1,6 @@
 #include "gameplay_observer.hpp"
 #include "scene_state.hpp"
+#include "alpha_settings.hpp"
 #include "common/quat.hpp"
 #include <safetyhook.hpp>
 #include <array>
@@ -102,6 +103,9 @@ void jointRead(safetyhook::Context& c){
  logf("gameplay native-joint name=%s index=%llu cache=%p pose=(%.4f %.4f %.4f) quaternion=(%.4f %.4f %.4f %.4f)",joint,c.rdi,(void*)c.rbx,pose[0],pose[1],pose[2],pose[4],pose[5],pose[6],pose[7]);
 }
 }
+bool armedHangingControls(const NativePlayerSample& p){
+ return p.ropeAim||(alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state));
+}
 NativePlayerSample observeNativePlayer(){
  return observeNativePlayer(observeScene().manager);
 }
@@ -130,6 +134,10 @@ NativePlayerSample observeNativePlayer(uintptr_t manager,bool detailed){
  }else typeName(ptr(s.player+0x4740),s.state);
  s.rootValid=locatorPosition(s.player+0x100,s.root,s.rootRotation,s.rootRotationValid,&s.parent);
  s.body=classifyNativeBody(s.state);
+ if(alphaSettings().gripRope&&!alphaFlatTestEnabled()){
+  static RopeAimState ropeAim;s.ropeAim=ropeAim.update(s.state,s.handle);
+  if(s.ropeAim)s.body=BodyContext::Rope;
+ }
  uint32_t check{};if(processHandle(manager+0x3c0,check)!=s.player||check!=s.generation||ptr(manager+0x3c0)!=s.handle)return {};
  return s;
 }

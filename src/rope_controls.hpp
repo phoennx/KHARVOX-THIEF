@@ -76,19 +76,6 @@ struct RopeInstantRelease {
 enum class GripRopeMode:uint8_t{None,Swing,Climb};
 inline float ropeGripValue(const hands::Hand& hand){return hand.profile==hands::Profile::Index?hand.squeezeForce:hand.squeeze;}
 inline float ropeGripPress(const hands::Hand& hand,const MotionMappingOptions& o){return hand.profile==hands::Profile::Index?o.indexForce:o.gripPress;}
-// Native rope aim leaves the rope state for EdgeAimNew while the player still
-// hangs on the rope. Entered straight from a rope, it stays the rope context;
-// otherwise the aim would drop there and alternate with the rope state.
-struct GripRopeContext {
- NativeObjectIdentity owner;
- bool update(bool enabled,std::string_view state,NativeObjectIdentity actor){
-  if(enabled&&actor.valid()){
-   if(attachedRope(state)){owner=actor;return true;}
-   if(owner==actor&&state==".?AVEdgeAimNew@Player@@")return true;
-  }
-  owner={};return false;
- }
-};
 struct GripRopeInput {
  // aim: the weapon-hand grip asks for the native rope aim (sidearm). A grip
  // already held when the rope is caught keeps the swing until it is squeezed
