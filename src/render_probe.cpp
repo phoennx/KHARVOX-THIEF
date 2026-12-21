@@ -1,4 +1,5 @@
 #include "gpu_performance.hpp"
+#include "vr_motion_blur.hpp"
 #include "render_probe.hpp"
 #include "scene_state.hpp"
 #include "native_eye_camera.hpp"
@@ -181,6 +182,7 @@ void installRenderProbe(){
   installNativeFsr();
   installNativeDlss();
   installRenderPostTiming();
+  installVrMotionBlur();
   const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
   if(matches(image+0x1481aa,std::array<unsigned char,7>{0x49,0x89,0x86,0x10,0x09,0x01,0x00})){
    auto* visibility=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(image+0x1481aa),prepareVisibilityCamera));
@@ -200,6 +202,7 @@ void installRenderProbe(){
  installNativeFsr();
  installNativeDlss();
  installRenderPostTiming();
+ installVrMotionBlur();
  auto base=(uintptr_t)GetModuleHandleW(nullptr);
  wchar_t gpuCapture[2]{};GetEnvironmentVariableW(L"THIEF_GPU_CAPTURE",gpuCapture,2);
  wchar_t effectAudit[2]{};GetEnvironmentVariableW(L"THIEF_EFFECT_CAMERA_AUDIT",effectAudit,2);
