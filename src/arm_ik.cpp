@@ -5,6 +5,7 @@
 #include "native_hand_action.hpp"
 #include "melee_pose.hpp"
 #include "arm_ik.hpp"
+#include "rope_controls.hpp"
 #include "camera_hook.hpp"
 #include "first_person.hpp"
 #include "alpha_settings.hpp"
@@ -260,6 +261,8 @@ std::mutex supportInputMutex;SupportInput supportInput;
 // Only a logical held grip crosses an explicit fast switch. Its geometry is
 // always resolved from the new weapon by the normal animation job.
 SupportInput supportTransfer;
+// A left grip owned by a magazine or by the rope never supports the weapon.
+bool supportGripReserved(const NativePlayerSample& p){return manualReloadBlocksSupport(p)||ropeOwnsLeftGrip(GetTickCount64());}
 void documentOrbit(safetyhook::Context& c){
  if(!firstPersonActive())return;
  const auto scene=observeScene();if(!scene.document||scene.documentText||scene.documentTransition)return;
@@ -381,7 +384,7 @@ void update(safetyhook::Context& c){
  // even BEFORE its aimed support pose exists. Standing aim can provide the
  // native pair; cold Crouch instead uses a compatible rig-fitted reference.
  const float supportThreshold=index?indexThreshold:gripThreshold;
- const bool magazinePress=manualReloadBlocksSupport(p);
+ const bool magazinePress=supportGripReserved(p);
  if(!magazinePress&&grabReady&&std::isfinite(squeeze)&&squeeze>=(support.grab.down?supportThreshold*.65f:supportThreshold))manualCockingYieldToSupport(p);
  const bool ammoReserved=magazinePress||manualCockingReserved(p);
  if(fresh||!inputValid)support.grab.update(inputValid,squeeze,supportThreshold,grabReady&&distance<=capture,ammoReserved,grabReady&&distance>releaseDistance);
@@ -475,10 +478,10 @@ static bool heldSupport(const NativePlayerSample& p,const hands::Snapshot& input
  if(muzzle)*muzzle=s.muzzle;
  return true;
 }
-bool twoHandAim(const NativePlayerSample& p,const hands::Snapshot& input){return !manualReloadBlocksSupport(p)&&heldSupport(p,input,false);}
-bool twoHandSupportHeld(const NativePlayerSample& p,const hands::Snapshot& input){return !manualReloadBlocksSupport(p)&&heldSupport(p,input,true);}
+bool twoHandAim(const NativePlayerSample& p,const hands::Snapshot& input){return !supportGripReserved(p)&&heldSupport(p,input,false);}
+bool twoHandSupportHeld(const NativePlayerSample& p,const hands::Snapshot& input){return !supportGripReserved(p)&&heldSupport(p,input,true);}
 bool twoHandSolvedMuzzle(const NativePlayerSample& p,const hands::Snapshot& input,Pose& muzzle){
- return lostLegacy()&&!manualReloadBlocksSupport(p)&&heldSupport(p,input,true,&muzzle);
+ return lostLegacy()&&!supportGripReserved(p)&&heldSupport(p,input,true,&muzzle);
 }
 void transferTwoHandWeaponSupport(const NativePlayerSample& p,NativeObjectIdentity from,NativeObjectIdentity to,const hands::Snapshot& input){
  std::lock_guard lock(supportInputMutex);const auto& s=supportInput;

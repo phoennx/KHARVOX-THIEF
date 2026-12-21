@@ -116,7 +116,15 @@ GripRopeInput gripRopeInput;GripRopeThrow gripRopeThrow;bool gripRopeOwnsRope{};
 // The left grip throws and holds the rope: swing with the stick, add the left
 // trigger to climb, let go of a free rope to jump forward. A firearm held by
 // the left grip (two-hand support) has priority over the rope.
-struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{},thrown{};};
+struct GripRopeFrame {GripRopeInput::Result hold;bool holdEnabled{},weaponGrip{},thrown{},jumpReady{};};
+bool ropeThrowInFlight(const NativePlayerSample& p){
+ // FastGrappleController phase 2 (throwing) or 3 (hook released).
+ const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+ uintptr_t controller{},vt{},owner{};unsigned phase{};
+ return p.player&&readField(p.player+gameRva(0x1bf8,0x1e58),controller)&&controller&&
+  readField(controller,vt)&&vt==base+gameRva(0x28d4190,0x2a216c8)&&
+  readField(controller+0x108,owner)&&owner==p.player&&readField(controller+0x120,phase)&&(phase==2||phase==3);
+}
 GripRopeFrame updateGripRope(const NativePlayerSample& player,bool enabled,bool throwEnabled,bool firearm,
  const hands::Snapshot& sample,const hands::Snapshot& physical,const MotionMappingOptions& options,uint64_t now){
  const bool holdEnabled=enabled&&(attachedRope(player.state)||player.ropeAim);
@@ -131,16 +139,21 @@ GripRopeFrame updateGripRope(const NativePlayerSample& player,bool enabled,bool 
  // Free Climb grips hold ledges and overhead bars; they never throw a rope.
  if(alphaSettings().gestureTraversal&&(player.body==BodyContext::Climbing||!strcmp(player.state,".?AVOverHeadSwing@Player@@")))throwEnabled=false;
  frame.weaponGrip=firearm&&twoHandAim(player,physical);
+ frame.thrown=gripRopeThrow.update(throwEnabled,playerIdentity(player),sample,options,firearm,frame.weaponGrip,now,ropeThrowInFlight(player),holdEnabled);
+ if(gripRopeThrow.owned)frame.weaponGrip=false;
+ ropeGripOwnedTick.store(gripRopeThrow.owned?now:0,std::memory_order_relaxed);
  circlevr::Pose view;
  const bool viewValid=holdEnabled&&firstPersonView(player,view);
- const bool freeRope=!strcmp(player.state,".?AVFreeRope@Player@@");
- frame.hold=gripRopeInput.update(holdEnabled,freeRope,playerIdentity(player),sample,options,frame.weaponGrip,viewValid,view.position,alphaSettings().ropeJumpSpeed,now);
- frame.thrown=gripRopeThrow.update(throwEnabled,playerIdentity(player),sample,options,firearm,frame.weaponGrip,now);
+ // The native aim keeps the kind of rope it was entered from.
+ static bool freeRope{};
+ frame.jumpReady=!strcmp(player.state,".?AVFreeRope@Player@@");
+ if(!player.ropeAim)freeRope=frame.jumpReady;
+ frame.hold=gripRopeInput.update(holdEnabled,freeRope,playerIdentity(player),sample,options,frame.weaponGrip,viewValid,view.position,alphaSettings().ropeJumpSpeed,now,firearm);
  gripRopeOwnsRope=holdEnabled;
  static GripRopeMode previous{};static bool previousJump{},previousThrow{},previousAim{};static unsigned reports{};
  if((frame.hold.mode!=previous||frame.hold.jump!=previousJump||frame.thrown!=previousThrow||frame.hold.aim!=previousAim)&&reports<300){++reports;
-  logf("ALPHA grip rope throw=%d mode=%s jump=%d aim=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu pressMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
-   frame.thrown,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.hold.aim,frame.weaponGrip,firearm,player.state,
+  logf("ALPHA grip rope throw=%d owned=%d mode=%s jump=%d aim=%d weaponGrip=%d firearm=%d state=%s recentSwing=%d heldMs=%llu pressMs=%llu; left grip throws/holds, +LT climbs, release on a free rope jumps forward",
+   frame.thrown,gripRopeThrow.owned,frame.hold.mode==GripRopeMode::Climb?"climb":frame.hold.mode==GripRopeMode::Swing?"swing":"none",frame.hold.jump,frame.hold.aim,frame.weaponGrip,firearm,player.state,
    now<gripRopeInput.fastUntil,gripRopeInput.heldSince&&now>=gripRopeInput.heldSince?now-gripRopeInput.heldSince:0ull,
    gripRopeThrow.since&&now>=gripRopeThrow.since?now-gripRopeThrow.since:0ull);
  }
@@ -159,7 +172,8 @@ void applyGripRope(XINPUT_GAMEPAD& out,const GripRopeFrame& frame,bool suppressL
  else if(!frame.weaponGrip)out.bLeftTrigger=0;
  // Native jump from the rope uses the cached world direction of the stick,
  // which FreeRope already takes in the level VR view: forward = the view.
- if(frame.hold.jump){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
+ // From the native aim, LT has been let go above: jump once back on the rope.
+ if(frame.hold.jump&&frame.jumpReady){out.wButtons|=XINPUT_GAMEPAD_A;out.sThumbLX=0;out.sThumbLY=32767;}
 }
 GroundRopePullInput ropePullInput;
 PitonGrip pitonGrip;std::mutex pitonMutex;
