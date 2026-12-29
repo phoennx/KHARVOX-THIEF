@@ -37,7 +37,7 @@ struct AlphaSettings {
  bool forcedCoverCamera{true};
  bool stereoscopicCinema{true};
  bool cinemaRoom{};
- float eyeHeight{1.65f},eyeForward{.12f},avatarEyeHeight{1.65f},avatarEyeForward{.12f},nearMetres{.05f},scale{1},snapAngle{30},smoothSpeed{90},screenDistance{2.5f},screenWidth{3.2f},handPitchDegrees{25},pistolAimPitchDegrees{15},directWalkSpeed{4};
+ float eyeHeight{1.65f},eyeForward{.12f},avatarEyeHeight{1.65f},avatarEyeForward{.12f},nearMetres{.05f},scale{1},snapAngle{30},smoothSpeed{90},screenDistance{2.5f},screenWidth{3.2f},handPitchDegrees{25},pistolAimPitchDegrees{15},weaponRecoil{3},directWalkSpeed{4};
 };
 inline AlphaSettings::LeftLayout leftLayoutForGame(GameBinary game,bool fullVR,std::string_view layout){
  if(fullVR&&(game==GameBinary::ThiefsEnd||game==GameBinary::LostLegacy)){
@@ -76,6 +76,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  s.forcedCoverCamera=alphaFlag("THIEF_FORCED_COVER_CAMERA",true);
  s.stereoscopicCinema=alphaFlag("THIEF_STEREOSCOPIC_CINEMA",true);
  s.cinemaRoom=cinemaGame()&&alphaFlag("THIEF_3D_ROOM",true);
+ s.weaponRecoil=alphaNumber("THIEF_WEAPON_RECOIL",3,0,10);
  s.handPitchDegrees=alphaNumber("THIEF_HAND_PITCH_DOWN",25,-45,60);
  s.pistolAimPitchDegrees=alphaNumber("THIEF_PISTOL_AIM_PITCH",15,-30,45);
  s.independentAim=alphaFlag("THIEF_CONTROLLER_AIM",true);s.physicalMelee=alphaFlag("THIEF_PHYSICAL_MELEE",true);s.snapTurn=alphaFlag("THIEF_SNAP_TURN",true);

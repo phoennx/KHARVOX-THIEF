@@ -14,6 +14,7 @@
 #include "weapon_grip.hpp"
 #include "laser_sight.hpp"
 #include "two_hand.hpp"
+#include "weapon_recoil.hpp"
 #include <safetyhook.hpp>
 #include <array>
 #include <atomic>
@@ -267,6 +268,7 @@ struct SupportState {
  // The barrel then lines up through both hands; the learned support pose
  // only supplies how the hand wraps the weapon.
  Vec3 grabLocal{};Quat grabHand{};uint64_t grabTick{};bool grabCaptured{};
+ RecoilKick recoil;LARGE_INTEGER recoilClock{};
 } support;
 struct SupportInput {uintptr_t ownerHandle{},weaponHandle{};uint32_t generation{},weaponGeneration{};uint64_t session{},epoch{},recenter{},tick{};bool held{},applied{};Pose muzzle{};};
 std::mutex supportInputMutex;SupportInput supportInput;
@@ -462,6 +464,17 @@ void update(safetyhook::Context& c){
    wrists[main]=steered;wrists[main].orientation=circlevr::normalize(Quat{from.x+(to.x-from.x)*blend,from.y+(to.y-from.y)*blend,from.z+(to.z-from.z)*blend,from.w+(to.w-from.w)*blend});
   }
  }
+ if(alignedWeapon&&alphaSettings().weaponRecoil>0){
+  // After every aim choice (one hand, two hands, stock) and before the solver,
+  // so the mesh, support hand, laser and native shot ray all share the kick.
+  LARGE_INTEGER clock{},rate{};QueryPerformanceCounter(&clock);QueryPerformanceFrequency(&rate);
+  const float seconds=support.recoilClock.QuadPart?float(double(clock.QuadPart-support.recoilClock.QuadPart)/double(rate.QuadPart)):0;
+  support.recoilClock=clock;
+  auto kick=support.recoil.update(nativeWeaponRecoil(p.player),seconds);
+  kick.yaw*=alphaSettings().weaponRecoil;kick.pitch*=alphaSettings().weaponRecoil;
+  if(kick.yaw||kick.pitch)
+   wrists[main].orientation=recoilWrist(wrists[main].orientation,wrists[main].orientation*primaryToWeapon.orientation*nativeMuzzle.orientation,kick);
+ }
  // Solve the firing arm first. The support hand follows the ACTUAL solved
  // weapon, including native reach clamping, never a separate controller model.
  Pose solved[2]{};
@@ -574,7 +587,7 @@ void installAlphaArmIK(){
    logf("ALPHA document orbit input hook=%d; owned Investigate only, native flip/read/exit retained",bool(*orbit));
   }else logf("ALPHA document orbit input hook refused: signature/IK unavailable");
   if(enabled)logf("ALPHA two-hand support enabled; support grip drives aim, weapon grip interacts/reloads, per-native-weapon binding, virtualGunstock=%d",alphaSettings().virtualGunstock);
-  if(enabled)installWeaponGrip();
+  if(enabled){installWeaponGrip();installWeaponRecoil();}
   if(enabled){
    flashlight::install();
    constexpr unsigned char afterUpdate[]{0x80,0x3d,0xa6,0x43,0x4b,0x02,0x00,0x74,0x10};
