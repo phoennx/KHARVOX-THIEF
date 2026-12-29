@@ -2058,8 +2058,8 @@ int main(int argc,char** argv){try{
   // Hold-grip weapons: right stick up/down replace B (jump) and A (crouch);
   // physical B reloads, A focuses, and turning keeps the horizontal axis.
   HoldGripLayout layout;MotionMapper mapper;MotionMappingOptions options;auto raw=neutral(profile);uint64_t now=100;
-  HoldGripButtons buttons;
-  auto step=[&]{raw.tick=now+=16;auto s=raw;buttons=layout.apply(s,true);return mapper.update(s,InputRoute::Combat,options,now,true);};
+  HoldGripButtons buttons;bool canReload=true;auto route=InputRoute::Combat;
+  auto step=[&]{raw.tick=now+=16;auto s=raw;buttons=layout.apply(s,true,canReload);return mapper.update(s,route,options,now,true);};
   step();
   raw.hands[1].stick={0,.9f};auto m=step();
   require((m.pad.wButtons&XINPUT_GAMEPAD_A)&&!m.nextWeapon&&!m.pad.sThumbRX&&!m.pad.sThumbRY,"stick up jumps instead of cycling weapons");
@@ -2080,8 +2080,17 @@ int main(int argc,char** argv){try{
   raw.hands[1].lower=false;raw.hands[0].upper=true;raw.hands[1].stick={0,.9f};m=step();
   require(m.dpadLayer&&(m.pad.wButtons&XINPUT_GAMEPAD_DPAD_UP)&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"support D-pad layer keeps the raw stick");
   raw.hands[0].upper=false;raw.hands[1].upper=true;
-  auto off=raw;require(!layout.apply(off,false).reload&&off.hands[1].upper&&off.hands[1].stick.y==.9f,"disabled layout leaves input untouched");
-  auto again=raw;require(!layout.apply(again,true).reload,"re-enabled layout needs B released first");
+  auto off=raw;require(!layout.apply(off,false,true).reload&&off.hands[1].upper&&off.hands[1].stick.y==.9f,"disabled layout leaves input untouched");
+  auto again=raw;require(!layout.apply(again,true,true).reload,"re-enabled layout needs B released first");
+  // Boarding the seaplane: a native jump prompt, shown as B, while swimming.
+  raw.hands[1].upper=false;step();raw.hands[1].upper=true;m=step();
+  require(buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"B reloads the gun in hand");
+  canReload=false;route=InputRoute::Gameplay;m=step();
+  require(buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"held reload never becomes a jump in the water");
+  raw.hands[1].upper=false;m=step();raw.hands[1].upper=true;raw.hands[1].squeeze=raw.hands[1].squeezeForce=1;m=step();
+  require(!buttons.reload&&(m.pad.wButtons&XINPUT_GAMEPAD_A)&&m.valid,"B answers the native jump prompt without a gun to reload, even with a grip held");
+  canReload=true;route=InputRoute::Combat;m=step();
+  require(!buttons.reload,"held jump never becomes a reload");
  }
  {
   GripReleaseHolster release;

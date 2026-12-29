@@ -702,8 +702,12 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  static CockingShoulderTransfer cockingShoulder;
  static BoatViewClick boatClick;
  static HoldGripLayout holdLayout;static GripReleaseHolster gripHolster;HoldGripButtons holdButtons{};bool holdGripOnFoot{};
- const auto applyHandLayout=[&](InputRoute route,BodyContext body){
-  swapHands=weaponHand()==0&&leftHandInputRoute(route,body);
+ static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee};
+ const auto physicalGrip=[&](const auto& h){
+  return h.tracked&&(h.profile==hands::Profile::Index?h.squeezeForce>=options.indexForce*.65f:h.squeeze>=options.gripPress*.65f);
+ };
+ const auto applyHandLayout=[&](InputRoute route,const NativePlayerSample& actor,bool armed){
+  swapHands=weaponHand()==0&&leftHandInputRoute(route,actor.body);
   static bool previousSwap=false;
   if(swapHands!=previousSwap){
    mapper={};clicks={};shoulders={};swing={};cockingShoulder={};holdLayout={};gripHolster={};
@@ -712,8 +716,11 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   }
   if(swapHands)mapLeftHandInput(sample,alphaSettings().leftLayout);
   holdGripOnFoot=alphaSettings().holdGripWeapons&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&
-   body!=BodyContext::Vehicle&&body!=BodyContext::MountedWeapon;
-  holdButtons=holdLayout.apply(sample,holdGripOnFoot);
+   actor.body!=BodyContext::Vehicle&&actor.body!=BodyContext::MountedWeapon;
+  // A held grip counts as armed: B during a draw is a reload, not a jump.
+  const bool canReload=holdGripOnFoot&&armed&&(physicalGrip(sample.hands[0])||physicalGrip(sample.hands[1])||
+   heavyWeaponState(actor.state)||controllerWeaponStartup(actor).equipped());
+  holdButtons=holdLayout.apply(sample,holdGripOnFoot,canReload);
  };
  // Hold-grip weapons: the held grip keeps the gun without also sending its
  // interact/reload Y. B reloads instead and A requests focus (L3). B's Y is
@@ -730,11 +737,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   }
   if(holdButtons.focus&&!nativeHands)xr.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
  };
- static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee};
  static const bool showMeleeHints=options.physicalMelee&&alphaFlag("THIEF_HUD",true);
- const auto physicalGrip=[&](const auto& h){
-  return h.tracked&&(h.profile==hands::Profile::Index?h.squeezeForce>=options.indexForce*.65f:h.squeeze>=options.gripPress*.65f);
- };
  auto updateRecenter=[&](bool eligible,const MappedMotion& mapped,XINPUT_GAMEPAD& xr){
   const auto now=GetTickCount64();
   if(eligible&&mapped.handsReady[0]&&mapped.handsReady[1]&&sample.hands[0].click&&sample.hands[1].click){
@@ -772,7 +775,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const auto route=scene.lockpick.valid()?InputRoute::Lockpick:phone?InputRoute::Phone:scene.document?(scene.documentText?InputRoute::DocumentText:InputRoute::Document):cinematicPlayerActions(scene,actor)?InputRoute::CinematicActions:
    !playing?InputRoute::Cinema:!vr?InputRoute::ScreenGame:driving?InputRoute::Boat:combat?InputRoute::Combat:
    actor.body==BodyContext::Vehicle?InputRoute::Vehicle:InputRoute::Gameplay;
-  applyHandLayout(route,actor.body);
+  applyHandLayout(route,actor,combat&&firearm);
   const bool interactive=route==InputRoute::CinematicActions&&!scene.loading;
   // Pause can retain the same one-shot tutorial widget when play resumes.
   const bool mapHint=scene.kind!=NativeScene::Paused&&legacyJournalTutorial(interactive?playerIdentity(actor):NativeObjectIdentity{},
@@ -959,8 +962,8 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  const bool journalPages=scene.document&&scene.documentPages&&!scene.documentText&&!scene.documentTransition&&
   player.rootValid&&std::string_view(player.state)==".?AVJournal@Player@@";
  const auto route=puzzle?InputRoute::Puzzle:retro?InputRoute::RetroGame:scene.document?(scene.documentText?InputRoute::DocumentText:journalPages?InputRoute::JournalPages:InputRoute::Document):gameplay?(driving?InputRoute::Boat:player.body==BodyContext::Vehicle?InputRoute::Vehicle:combat?InputRoute::Combat:InputRoute::Gameplay):cinematicActions?InputRoute::CinematicActions:InputRoute::Cinema;
- applyHandLayout(route,player.body);
  const bool firearm=bool(activeControllerWeapon(player));
+ applyHandLayout(route,player,combat&&firearm);
  const bool groundRope=gameplay&&firstPersonActive()&&groundRopeAttached(player);
  // Read the owned, generation-checked empty-hand state. A failed firearm
  // lookup alone must not turn a weapon swap/loading frame into native ADS.
