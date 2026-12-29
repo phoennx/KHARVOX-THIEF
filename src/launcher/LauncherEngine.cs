@@ -84,7 +84,7 @@ static class LaunchSettings {
   if(!(s["grip_rope"] is bool))throw new InvalidDataException("Invalid setting: grip_rope");
   if(!s.ContainsKey("left_hand_mode"))s["left_hand_mode"]="off";
   Choice(s,"left_hand_mode","off","full","sticks","standard-sticks");
-  if(!s.ContainsKey("weapon_recoil"))s["weapon_recoil"]=3;
+  if(!s.ContainsKey("weapon_recoil"))s["weapon_recoil"]=1;
   s["release"]=defaults["release"];Fixed(s);
   foreach(var kv in defaults)if(kv.Value is bool&&!(s[kv.Key] is bool))throw new InvalidDataException("Invalid setting: "+kv.Key);
   foreach(string range in new[]{"snap_angle:15:90","smooth_speed:15:240","eye_height:0.8:2.2","eye_forward:0:0.35","avatar_eye_height:0.4:4.4","avatar_eye_forward:0:0.7","world_scale:0.25:2","render_scale:0.5:1.5","screen_distance:1:6","screen_width:1:6","stick_deadzone:0.05:0.4","grip_threshold:0.3:0.95","index_grip_force:0.05:0.8","near_clip_metres:0.02:0.15","hand_pitch_degrees:-45:60","pistol_aim_pitch_degrees:-30:45","weapon_recoil:0:10","direct_walk_speed:0.5:6"}){

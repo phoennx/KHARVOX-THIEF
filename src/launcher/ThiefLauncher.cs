@@ -165,7 +165,7 @@ sealed class Launcher : Window {
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
             "Uses the original game’s weapon spread.");
         Number(input,"weapon_recoil","Weapon recoil",0,10,
-            "Kicks the gun in your hand with the game’s own recoil for each weapon. 1 is the original strength, made for a flat screen. 0 turns it off.");
+            "Kicks the gun in your hand with the game’s own recoil for each weapon. 1 is the original strength, higher values exaggerate it, 0 turns it off.");
         var cheats=Page("Cheats",nav,pageHost,helpGroups);
         Bool(cheats,"cheat_god_mode","God Mode",
             "Protects the player from damage.");
