@@ -645,7 +645,7 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  if(run){
   thief::NativeCameraBlock source;source.bytes=before.bytes;
   XrPosef preparedHead=rig.head;
-  bool poseMatched=rig.cinema||preparedCameraTracking(before.params,before.frame,before.camera,rig.head.position,preparedHead);
+  bool poseMatched=rig.cinema||preparedCameraTracking(before.params,before.frame,before.camera,rig.head.position,rig.poseTime,preparedHead);
   static unsigned poseReports{};
   if(poseReports++<4){auto& a=preparedHead.orientation;auto& b=rig.head.orientation;float dot=std::abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
    logf("eye pose alignment frame=%llu preparedPoseMatched=%d angularDeltaDegrees=%.4f",before.frame,poseMatched,2*std::acos(std::min(dot,1.0f))*57.2957795f);

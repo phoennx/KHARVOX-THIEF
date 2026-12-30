@@ -20,7 +20,7 @@ bool finiteView(const XrView& v){
 }
 void resetPair(){pairing.leftNotStored();pending={};latest.reset();previous.reset();}
 }
-void updateStereoRig(const XrView* views,const XrPosef& head,XrTime time,bool valid,float cinemaScreenWidth){
+void updateStereoRig(const XrView* views,const XrPosef& head,XrTime time,XrTime poseTime,bool valid,float cinemaScreenWidth){
  const bool trackingUnavailable=!valid;
  auto scene=observeScene();
  const bool cinema=stereoCinemaScene(scene);
@@ -33,7 +33,7 @@ void updateStereoRig(const XrView* views,const XrPosef& head,XrTime time,bool va
  rig.cinemaScreenWidth=cinemaScreenWidth;
  const bool retain=trackingUnavailable&&retainVrPresentation()&&rig.valid&&stereoScene(scene)&&
   stereoRoute(scene)==stereoRoute(rig);
- if(retain){rig.displayTime=time;rig.locatedAt=GetTickCount64();++rig.serial;return;}
+ if(retain){rig.displayTime=time;rig.poseTime=poseTime;rig.locatedAt=GetTickCount64();++rig.serial;return;}
  const bool changed=stereoRouteChanged(valid,rig.valid,stereoRoute(scene),stereoRoute(rig));
  if(changed||controller!=rig.cinemaController){
   CinemaEvent e;e.kind=CinemaEventKind::Rig;e.epoch=rig.epoch+unsigned(changed);e.object=controller;e.related=rig.cinemaController;
@@ -43,7 +43,7 @@ void updateStereoRig(const XrView* views,const XrPosef& head,XrTime time,bool va
  rig.presentation=stereoPresentation(scene);
  rig.cinema=cinema;rig.cinemaController=controller;
  rig.valid=valid;rig.cameraOwner=scene.manager;rig.generation=scene.generation;
- rig.head=head;rig.displayTime=time;rig.locatedAt=GetTickCount64();++rig.serial;
+ rig.head=head;rig.displayTime=time;rig.poseTime=poseTime;rig.locatedAt=GetTickCount64();++rig.serial;
  if(valid){rig.views={views[0],views[1]};rig.views[0].next=nullptr;rig.views[1].next=nullptr;
   static bool reported=false;if(!reported){reported=true;const auto& a=views[0].pose.position;const auto& b=views[1].pose.position;logf("XR stereo rig located: eye distance=%.4fm fovL=(%.3f %.3f %.3f %.3f) fovR=(%.3f %.3f %.3f %.3f)",std::sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z)),views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleUp,views[0].fov.angleDown,views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleUp,views[1].fov.angleDown);}
  }

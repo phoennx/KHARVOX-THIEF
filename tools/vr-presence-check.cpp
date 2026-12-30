@@ -66,6 +66,16 @@ int main(){try{
  for(unsigned h=0;h<2;++h)raw.hands[h]=before.hands[h];
  raw.tick=GetTickCount64();thief::updateVrPresence(true,true,true,head,raw);
  require(thief::hands::latest().hands[1].tracked,"returning hands reach per-control release gates immediately");
+ // A moving hand is posed for the frame that will show it, not for the last XR sample.
+ thief::HandForecast forecast;forecast.time=1000;forecast.period=11;forecast.valid={true,false};
+ for(unsigned step=0;step<thief::HandForecast::count;++step)for(auto& hand:forecast.poses[step])for(auto& pose:hand)pose={{0,0,0,1},{.01f*step,1.4f,-.4f}};
+ uint64_t frame{};for(int i=0;i<3;++i){frame=thief::closeHandFrame();thief::handFrameRendered(frame,978+11*i);}
+ thief::closeHandFrame(); // one frame waits for the render thread: the next one is two refreshes ahead
+ raw.tick=GetTickCount64();thief::updateVrPresence(true,true,true,head,raw,forecast);
+ const auto moved=thief::hands::visualLatest();
+ require(std::abs(moved.hands[0].grip.position.x-.02f)<.0001f&&std::abs(moved.hands[0].aim.position.x-.02f)<.0001f,"hand predicted for its own rendered frame");
+ require(std::abs(moved.hands[1].grip.position.x-raw.hands[1].grip.position.x)<.0001f,"hand without a forecast keeps its tracked pose");
+ require(thief::hands::latest().hands[0].grip.position.x==raw.hands[0].grip.position.x,"gestures and input keep the raw sample");
  thief::endVrPresence();require(!thief::retainVrPresentation()&&!thief::vrInputSuspended(),"explicit shutdown clears retained presentation");
  puts("VR presence: no synthetic pause/resume, per-hand sleep, manual pause, stale input, retained poses and recovery passed.");
  return 0;

@@ -13,4 +13,4 @@ bool lostLegacyHand(const thief::NativePlayerSample&,unsigned hand,bool aim,circ
 void pollCameraToggle();
 // Pose actually used by the game camera, latched to the prepared render frame.
 void latchPreparedCameraTracking(uintptr_t params,uintptr_t camera);
-bool preparedCameraTracking(uintptr_t params,uint64_t frame,uintptr_t camera,const XrVector3f& latestHead,XrPosef& pose);
+bool preparedCameraTracking(uintptr_t params,uint64_t frame,uintptr_t camera,const XrVector3f& latestHead,XrTime poseTime,XrPosef& pose);
