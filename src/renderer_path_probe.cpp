@@ -718,18 +718,18 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  // invocation invalidates it; no partial-eye state leaks across cinema.
  previousEyes->valid=false;
  struct Completion {
-  bool active{},verified{},fatal{},retry{},submissionDelayed{};
+  bool active{},verified{},fatal{},retry{},submissionDelayed{},retirementDelayed{};
   ~Completion(){
    if(!active)return;
    if(!finishDeferredNativeEyeGpu()){verified=false;fatal=true;retry=false;}
    finishNativeStereoFrame(verified);
    if(verified){missingColorAttempts=0;configurationRecoveryAllowed=false;}
    if(!fatal)return;
-   stereoEnabled=false;configurationRecoveryAllowed=retry&&!submissionDelayed;thief::clearStereoBridge();
+   stereoEnabled=false;configurationRecoveryAllowed=retry&&!submissionDelayed&&!retirementDelayed;thief::clearStereoBridge();
    logf("continuous stereo stopped: GPU completion or frame/binding validation failed; cinema fallback");
    if(retry&&missingColorAttempts.fetch_add(1)<3){
     cancelMissingRetry=false;retryMissingColor=true;
-    logf("stereo recoverable interruption reason=%s: retry pending native Present AND every capture completion; no partial pair published",submissionDelayed?"late native submission":"missing first-eye color");
+    logf("stereo recoverable interruption reason=%s: retry pending native Present AND every capture completion; no partial pair published",retirementDelayed?"late previous pair GPU":submissionDelayed?"late native submission":"missing first-eye color");
    }
   }
  } completion{captureOpened,false};
@@ -817,7 +817,9 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  if(stack<low||stack>high||stack-low<256*1024){logf("pair reproduction refused: insufficient stack");return;}
  // The previous pair's last eye may still run on the GPU (it overlapped this
  // pair's first eye). Retire it before the same eye is recorded again.
- if(continuousMode&&!retireParkedNativeStereoPair()){completion.fatal=true;logf("stereo pair stopped: previous pair GPU retirement failed");return;}
+ // Nothing of this pair's second eye exists yet, so a GPU that is only late
+ // rearms stereo once every capture fence completes.
+ if(continuousMode&&!retireParkedNativeStereoPair()){completion.fatal=completion.retry=completion.retirementDelayed=true;logf("stereo pair stopped: previous pair GPU retirement failed");return;}
  // The native grenade arc owns only one draw's worth of mapped vertices.
  // Recycle it after first-eye retirement, including experimental GPU overlap.
  if(!thief::GrenadeArcBuffers::prepareReplay()){completion.fatal=true;logf("stereo pair stopped: grenade arc buffer retirement failed");return;}
