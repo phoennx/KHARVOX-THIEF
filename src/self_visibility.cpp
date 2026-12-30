@@ -19,11 +19,12 @@ struct GearDraw {
  uintptr_t mesh{},slot{};uint8_t locator{};bool coil{};int inventorySlot{-1};
  NativeObjectIdentity strap{}; // When present, the drawable belongs to this child of prop.
  bool characterCloth{},holstering{};
+ bool leaving{}; // In a hand since the last commit; the frame being drawn can still show it stowed.
 };
 struct Heads {
  std::unordered_map<uintptr_t,GearDraw> gear;
  std::unordered_set<uint32_t> bodyGroups;
- uintptr_t handle{},player{},mesh{};uint32_t generation{};unsigned count{};std::array<uintptr_t,64> drawables{};
+ uintptr_t handle{},player{},mesh{};uint64_t tick{};uint32_t generation{};unsigned count{};std::array<uintptr_t,64> drawables{};
 };
 std::atomic<std::shared_ptr<const Heads>> heads;
 std::atomic<uint64_t> nextPass{},activePass{};
@@ -135,6 +136,10 @@ void filter(safetyhook::Context& c){
  if(lostLegacy()&&!lostLegacyFirstPersonActive())return;
  auto gear=h->gear.find(c.rdi);
  if(gear!=h->gear.end()){
+  // The simulation already runs a later frame than the one drawn here. Its
+  // live state drew a gun at its holster for one frame on every holster and
+  // draw, and when the native heap moved it. Trust the frame's own list.
+  if(GetTickCount64()-h->tick<100){c.rflags|=uintptr_t(1)<<6;return;}
   const auto& g=gear->second;NativeObjectIdentity owner{h->handle,h->generation};
   auto prop=resolveNativeIdentity(g.prop,field);uintptr_t mesh{},draw{};uint8_t locator{};
   const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -204,9 +209,11 @@ void updateAlphaSelfVisibility(const NativePlayerSample& player,bool active,bool
   }
   heads.store({});clearBodyVisibility();return;
  }
- auto h=std::make_shared<Heads>();h->handle=player.handle;h->generation=player.generation;
+ auto h=std::make_shared<Heads>();h->handle=player.handle;h->generation=player.generation;h->tick=GetTickCount64();
  if(!owned(*h,h->player,h->mesh)){heads.store({});clearBodyVisibility();return;}
  collectGear(*h,holsteringWeaponForPlayer(player));
+ if(previous&&previous->handle==h->handle&&previous->generation==h->generation&&h->tick-previous->tick<100)
+  for(auto [draw,gear]:previous->gear)if(!gear.leaving&&(gear.inventorySlot==0||gear.inventorySlot==1)){gear.leaving=true;h->gear.emplace(draw,gear);}
  prepareBodyVisibility(h->player,h->handle,h->generation,h->mesh);
  const auto mesh=h->mesh;
  uintptr_t records{};uint32_t count{};
