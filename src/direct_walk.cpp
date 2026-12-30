@@ -360,8 +360,8 @@ void calculateInput(uintptr_t joypad){
    const auto attached=observeNativePlayer(scene.manager,false);circlevr::Pose view;
    if(attached.player==joypad-joypadOffset&&attached.body==BodyContext::PushPull&&attached.rootRotationValid&&
       firstPersonView(attached,view)&&readField(joypad+0x50,saved)){
-    const circlevr::Quat body{attached.rootRotation[0],attached.rootRotation[1],attached.rootRotation[2],attached.rootRotation[3]};
-    const auto f=circlevr::rotate(body,{0,0,1});
+    // The left stick moves the cart where the user looks, like ordinary walking.
+    const auto f=circlevr::rotate(view.orientation,{0,0,1});
     if(std::hypot(f.x,f.z)>.01f){
      heading=circlevr::Quat::fromAxisAngle({0,1,0},std::atan2(f.x,f.z));p=attached;replace=pushPullInput=true;
     }
@@ -453,6 +453,17 @@ void calculateInput(uintptr_t joypad){
  }
  if(replace)memcpy(reinterpret_cast<void*>(joypad+0x50),&heading,sizeof(heading));
  inputVectors->call<void>(joypad);
+ if(pushPullInput){
+  // The native yaw request projects the right stick on the BODY's right axis.
+  // Keep it full strength whatever the angle between the look and the cart.
+  const circlevr::Quat body{p.rootRotation[0],p.rootRotation[1],p.rootRotation[2],p.rootRotation[3]};
+  const auto f=circlevr::rotate(body,{0,0,1});circlevr::Vec3 turn{};
+  if(std::hypot(f.x,f.z)>.01f&&readField(joypad+0xa0,turn)){
+   const auto bodyYaw=circlevr::Quat::fromAxisAngle({0,1,0},std::atan2(f.x,f.z));
+   turn=circlevr::rotate(bodyYaw,circlevr::rotate(circlevr::conjugate(heading),turn));
+   memcpy(reinterpret_cast<void*>(joypad+0xa0),&turn,sizeof(turn));
+  }
+ }
  if(flightInput&&inputCaller==pollReturn){
   // Bounded observation at the actual native conversion, not at XInput.
   // No velocity, collision, animation or attachment-selection writes.
@@ -489,7 +500,7 @@ void calculateInput(uintptr_t joypad){
   if(pushPullInput){
    static uint64_t next{};const auto now=GetTickCount64();if(now>=next){next=now+1000;
     float axes[4]{},world[8]{};readMemory(joypad+0x28,axes,sizeof(axes));readMemory(joypad+0x90,world,sizeof(world));
-    logf("ALPHA push-pull native input left=(%.3f %.3f) right=(%.3f %.3f) worldMove=(%.3f %.3f) worldTurn=(%.3f %.3f); body-relative axes, native cart/collision retained",axes[0],axes[1],axes[2],axes[3],world[0],world[2],world[4],world[6]);
+    logf("ALPHA push-pull native input left=(%.3f %.3f) right=(%.3f %.3f) worldMove=(%.3f %.3f) worldTurn=(%.3f %.3f); view-relative move, body-relative turn, native cart/collision retained",axes[0],axes[1],axes[2],axes[3],world[0],world[2],world[4],world[6]);
    }
   }
   static uint64_t next{};const auto now=GetTickCount64();if(now>=next){next=now+2000;
@@ -652,6 +663,30 @@ void installRopeAndBoxing(uintptr_t base){
 void walkVelocity(safetyhook::Context& c){velocity(c,false);}
 void animationStopVelocity(safetyhook::Context& c){velocity(c,true);}
 }
+namespace {
+// While a cart moves, PushPull also turns it toward the native camera. That
+// hidden orbit is not the user's view, so the cart swung away from the stick.
+// Clear the "cart may turn" flag of that one test; the right stick still turns.
+safetyhook::MidHook* pushPullCamera{};
+void ignorePushPullCamera(safetyhook::Context& c){
+ if(alphaFlatTestEnabled()||!alphaSettings().firstPerson)return;
+ const auto scene=observeScene();
+ if(scene.kind!=NativeScene::GameplayCandidate)return;
+ const auto p=observeNativePlayer(scene.manager,false);circlevr::Pose view;
+ if(!p.player||p.player!=(lostLegacy()?c.r12:c.r13)||p.body!=BodyContext::PushPull||!firstPersonView(p,view))return;
+ (lostLegacy()?c.r13:c.r12)=0;
+}
+void installPushPullCamera(uintptr_t base){
+ // test r12b/r13b; je; test ebx; jne; mov edx,[player+screen index]
+ const std::array<unsigned char,24> u4{0x45,0x84,0xe4,0x0f,0x84,0x3c,0x01,0,0,0x85,0xdb,0x0f,0x85,0x34,0x01,0,0,0x41,0x8b,0x95,0xb0,0x3d,0,0},
+  tll{0x45,0x84,0xed,0x0f,0x84,0x60,0x01,0,0,0x85,0xdb,0x0f,0x85,0x58,0x01,0,0,0x41,0x8b,0x94,0x24,0x10,0x40,0};
+ const auto address=base+gameRva(0xed8b41,0xf5b1f6);
+ std::array<unsigned char,24> actual{};
+ if(readMemory(address,actual.data(),actual.size())&&actual==(lostLegacy()?tll:u4))
+  pushPullCamera=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(address),ignorePushPullCamera));
+ logf("ALPHA push-pull hidden camera steering disabled=%d",pushPullCamera&&bool(*pushPullCamera));
+}
+}
 void installAlphaDirectWalk(){
  if(!alphaEnabled()||!alphaSettings().directWalking)return;
  static std::once_flag once;std::call_once(once,[]{
@@ -694,7 +729,7 @@ void installAlphaDirectWalk(){
     }
     logf("TLL planted-foot capacity guard installed=%d",footHistory&&bool(*footHistory));
     headingReady=true;setFirstPersonNativeWalkReady(true);setFirstPersonClimbInputReady(true);
-    installClimbSelector(base);installRopeAndBoxing(base);
+    installClimbSelector(base);installRopeAndBoxing(base);installPushPullCamera(base);
    }
    const unsigned char deltaEntry[]{0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x40,0x48,0x8b,0xfa,0x48,0x8b,0xd9};
    const unsigned char stopDelta[]{0xe8,0x5b,0xd7,0x16,0x01};
@@ -750,7 +785,7 @@ void installAlphaDirectWalk(){
   if(!inputVectors->enable()){logf("ALPHA native heading enable failed; original input route retained");return;}
   headingReady=true;setFirstPersonNativeWalkReady(true);setFirstPersonClimbInputReady(true);
   installClimbSelector(base);
-  installRopeAndBoxing(base);
+  installRopeAndBoxing(base);installPushPullCamera(base);
   // Read-only validation of the precise predicates controlling PeekAround.
   // The callbacks never change return values or force a state transition.
   const unsigned char cornerExit[]{0xff,0x90,0xe8,0x01,0,0,0x84,0xc0,0x74,0x22};
