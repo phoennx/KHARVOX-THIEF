@@ -3,6 +3,8 @@
 #include "manual_cocking.hpp"
 #include "manual_sniper.hpp"
 #include "native_hand_action.hpp"
+#include "weapon_grab.hpp"
+#include "weapon_grab_policy.hpp"
 #include "first_person.hpp"
 #include "camera_hook.hpp"
 #include "alpha_settings.hpp"
@@ -303,6 +305,18 @@ void holsterOnGripRelease(GripReleaseHolster& release,const NativePlayerSample& 
  weaponCycle={playerIdentity(player),sample.session,sample.bindingsEpoch,now,-1,true,false,true};
  weaponCycle.delivery.holsterWeapon=loadout.weapon;
  logf("ALPHA weapon grip released: holster queued state=%s",player.state);
+}
+// Optional distance grab: an empty weapon hand squeezed over a gun lying around
+// takes it. The whole squeeze is reserved, so it never also sends Interact.
+void grabWeapon(WeaponGrabPress& press,const NativePlayerSample& player,const hands::Snapshot& sample,MotionMapper& mapper,
+  const MappedMotion& mapped,XINPUT_GAMEPAD& pad,bool eligible,bool down,uint64_t now){
+ eligible=eligible&&alphaSettings().distanceGrab&&shoulderGrabContext(player.state)&&!controllerWeaponStartup(player).equipped()&&
+  sample.focused&&sample.hands[1].tracked&&sample.tick&&now>=sample.tick&&now-sample.tick<=100;
+ const auto grab=press.update(eligible,down,eligible&&weaponGrabTarget(player));
+ weaponGrabReady(eligible&&!down);
+ if(grab.pressed)requestWeaponGrab(player,sample);
+ if(!grab.consumed)return;
+ mapper.consumeGripInteraction();if(!mapped.contextInteract)pad.wButtons&=~XINPUT_GAMEPAD_Y;
 }
 bool requestWeaponChoice(uintptr_t input,int target){
  WeaponCycleRequest request;{std::lock_guard lock(weaponCycleMutex);request=weaponCycle;}
@@ -701,7 +715,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  static ShoulderGrabs shoulders;
  static CockingShoulderTransfer cockingShoulder;
  static BoatViewClick boatClick;
- static HoldGripLayout holdLayout;static GripReleaseHolster gripHolster;HoldGripButtons holdButtons{};bool holdGripOnFoot{};
+ static HoldGripLayout holdLayout;static GripReleaseHolster gripHolster;static WeaponGrabPress weaponGrabPress;HoldGripButtons holdButtons{};bool holdGripOnFoot{};
  static const MotionMappingOptions options{alphaNumber("THIEF_STICK_DEADZONE",.18f,.05f,.4f),alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f),gripBinding(true),gripBinding(false),alphaSettings().physicalMelee};
  const auto physicalGrip=[&](const auto& h){
   return h.tracked&&(h.profile==hands::Profile::Index?h.squeezeForce>=options.indexForce*.65f:h.squeeze>=options.gripPress*.65f);
@@ -710,7 +724,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   swapHands=weaponHand()==0&&leftHandInputRoute(route,actor.body);
   static bool previousSwap=false;
   if(swapHands!=previousSwap){
-   mapper={};clicks={};shoulders={};swing={};cockingShoulder={};holdLayout={};gripHolster={};
+   mapper={};clicks={};shoulders={};swing={};cockingShoulder={};holdLayout={};gripHolster={};weaponGrabPress={};
    std::lock_guard cycleLock(weaponCycleMutex);weaponCycle={};
    previousSwap=swapHands;
   }
@@ -811,6 +825,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   queueWeaponChoice(actor,sample,weaponGestures,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
  const auto& cockingRight=sample.hands[1];
  const bool physicalRightGrip=cockingRight.profile==hands::Profile::Index?cockingRight.squeezeForce>=options.indexForce*.65f:cockingRight.squeeze>=options.gripPress*.65f;
+ grabWeapon(weaponGrabPress,actor,sample,mapper,mapped,xr,route==InputRoute::Combat&&!groundRope&&!nativeHands&&!shoulder.consumed[1],physicalGrip(sample.hands[1]),now);
  holsterOnGripRelease(gripHolster,actor,sample,route==InputRoute::Combat&&!groundRope&&!nativeHands,physicalGrip(sample.hands[0])||physicalGrip(sample.hands[1]),now);
  const bool shoulderDrawHeld=cockingShoulder.update(playerInputIdentity(actor,firstPersonRecenterSerial()),sample.session,sample.bindingsEpoch,
   vr&&firstPersonActive()&&sample.focused&&sample.headTracked&&cockingRight.tracked&&sample.tick&&now>=sample.tick&&now-sample.tick<=100,
@@ -1039,6 +1054,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
  if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
  queueWeaponChoice(player,sample,gameplay,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
+ grabWeapon(weaponGrabPress,player,sample,mapper,mapped,xr,route==InputRoute::Combat&&!groundRope&&!nativeHands&&!shoulder.consumed[1],physicalGrip(sample.hands[1]),now);
  holsterOnGripRelease(gripHolster,player,sample,route==InputRoute::Combat&&!groundRope&&!nativeHands,physicalGrip(sample.hands[0])||physicalGrip(sample.hands[1]),now);
  const bool supportAim=combat&&firearm&&twoHandAim(player,physical);
  if(combat){
@@ -1195,6 +1211,13 @@ NativeObjectIdentity holsteringWeaponForPlayer(const NativePlayerSample& p){
  if(!weaponCycle.pending||!weaponCycle.owner.matches(p.handle,p.generation)||
     now<weaponCycle.tick||now-weaponCycle.tick>1800)return {};
  return weaponCycle.delivery.holsterWeapon;
+}
+bool requestControllerWeaponDraw(const NativePlayerSample& p,int slot){
+ const auto sample=hands::latest();
+ std::lock_guard lock(weaponCycleMutex);
+ if(weaponCycle.pending)return false;
+ weaponCycle={playerIdentity(p),sample.session,sample.bindingsEpoch,GetTickCount64(),slot,true,false,true};
+ return true;
 }
 bool controllerWeaponDrawPending(const NativePlayerSample& p,int slot){
  std::lock_guard lock(weaponCycleMutex);

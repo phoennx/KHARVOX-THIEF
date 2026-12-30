@@ -8,6 +8,7 @@
 #include "stereo_bridge.hpp"
 #include "frame_generation.hpp"
 #include "alpha_settings.hpp"
+#include "weapon_grab_policy.hpp"
 #include "features/menu/panel_pointer.hpp"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -39,8 +40,15 @@ float4 ps(V i):SV_Target {
  float scene=sceneDepth.Load(int3(uv*depthInfo.xy,0));
  // A small distance-based tolerance for the contact dot; never a screen-space
  // always-on-top beam. Both forward and reversed native depth are supported.
- float bias=max(0.0000001,depthInfo.w*(style.x<.5?.00025:.002)/(i.depth.w*i.depth.w));
+ float bias=max(0.0000001,depthInfo.w*(style.x>5.5?.2:style.x<.5?.00025:.002)/(i.depth.w*i.depth.w));
  if(depthInfo.z>.5 ? ndc.z<scene-bias : ndc.z>scene+bias)discard;
+ // Weapon grab marker: a soft gold curve and dot. Its loose bias keeps it out of
+ // the gun's own mesh and the grass, while walls still hide it.
+ if(style.x>5.5){
+  float a=.5*saturate(1-abs(i.uv.x*2-1));
+  if(style.x>6.5){float r=length(2*i.uv-1);a=saturate((.45-r)*12)+.45*saturate(1-r)*saturate(1-r);}
+  a=saturate(a);return float4(float3(1,.86,.52)*a,a);
+ }
  if(style.x>3.5){
   float coverage=saturate(1-abs(i.uv.x*2-1));
   if(style.x>4.5){
@@ -97,7 +105,8 @@ float4 ps(V i):SV_Target {
   const uint64_t shotAge=eye.rig.locatedAt>=onset?eye.rig.locatedAt-onset:0;
   const bool firing=shot.valid&&shotAge<80&&now-shot.sampledAt<175;
   const bool npc=!eye.rig.cinema&&eye.npcLasers.count;
-  if(!pipeline||(!laser&&!firing&&!npc)||index>1||!eye.frameGeneration||!eye.frameGeneration->depth)return 0;
+  const auto& grab=eye.grabMarker;const bool marking=grab.valid&&!eye.rig.cinema&&now-grab.sampledAt<300;
+  if(!pipeline||(!laser&&!firing&&!npc&&!marking)||index>1||!eye.frameGeneration||!eye.frameGeneration->depth)return 0;
   const auto& guides=*eye.frameGeneration;if(!guides.width||!guides.height)return 0;
   const auto& h=eye.rig.head;const circlevr::Vec3 centre{h.position.x,h.position.y,h.position.z};
   const auto& e=eye.rig.views[index];const circlevr::Pose pose{{e.pose.orientation.x,e.pose.orientation.y,e.pose.orientation.z,e.pose.orientation.w},{e.pose.position.x,e.pose.position.y,e.pose.position.z}};
@@ -141,7 +150,7 @@ float4 ps(V i):SV_Target {
    }
    submit(constants,mode);
   };
-  auto drawSegment=[&](const thief::NpcLaserSegment& beam){
+  auto drawSegment=[&](const thief::NpcLaserSegment& beam,float mode=4){
    circlevr::Vec3 endpoints[]{beam.from,beam.to};
    float z[]{-circlevr::transformPoint(inverse,endpoints[0]).z,-circlevr::transformPoint(inverse,endpoints[1]).z};
    constexpr float nearZ=.04f;
@@ -171,9 +180,15 @@ float4 ps(V i):SV_Target {
     const auto& q=depth[j];const float guide[]{q.x,q.y,q.z,q.w};
     memcpy(constants.data()+16+v*4,guide,sizeof(guide));
    }
-   submit(constants,beam.tracer?5.f:4.f);
+   submit(constants,beam.tracer?5.f:mode);
   };
   if(npc)for(unsigned n=0;n<eye.npcLasers.count;++n)drawSegment(eye.npcLasers.beams[n]);
+  if(marking){
+   constexpr unsigned pieces=12;auto from=grab.from;
+   for(unsigned n=1;n<=pieces;++n){const auto to=thief::weaponGrabCurve(grab.from,grab.flashAt,grab.to,n/float(pieces));drawSegment({from,to},6);from=to;}
+   const float size=std::clamp(circlevr::length(grab.to-centre)*.035f,.05f,.14f);
+   draw({{h.orientation.x,h.orientation.y,h.orientation.z,h.orientation.w},grab.to},size,size,7);
+  }
   if(laser&&!ray.pointOnly)if(auto beam=circlevr::menu::beamQuad(ray.from,ray.to,centre,.003f))draw(beam->pose,beam->width,beam->length,0);
   if(laser&&(ray.hit||ray.pointOnly)){
    const float distance=circlevr::length(ray.to-centre);

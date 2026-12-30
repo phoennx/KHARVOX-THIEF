@@ -18,6 +18,8 @@
 #include <cstring>
 #include <mutex>
 #include <functional>
+#include <string>
+#include <thread>
 #include <vector>
 #include <string_view>
 
@@ -105,7 +107,7 @@ struct Finger {
  uint32_t nameHash{};
 };
 struct Profile {
- uintptr_t weapon{},handle{};uint32_t generation{};Local prop{};
+ uintptr_t weapon{},handle{};uint32_t generation{},type{};Local prop{};
  std::vector<Matrix> fingers;bool ready{},mirroredSource{};uint64_t stableSince{};
  Local palms[2]{};circlevr::Pose supportCandidate{},support{},primaryToWeapon{};
  uint64_t supportSince{},supportLast{};bool supportReady{};
@@ -115,6 +117,68 @@ struct Profile {
  Local primaryPalm{},primaryProp{};bool primaryReady{};
  bool referenceSupport{},referencePrimary{},primaryAuthored{};
 };
+// Grips learned from a settled native aim, kept between sessions per character
+// rig, weapon hand and weapon model: %LOCALAPPDATA%\KHARVOX THIEF\weapon-grips.bin.
+// Deleting the file makes the game teach them again.
+struct SavedGrip {uint64_t rig{};uint32_t side{};Profile profile;};
+std::vector<SavedGrip> savedGrips;
+uint64_t hashBytes(uint64_t h,const void* data,size_t size){for(auto* p=static_cast<const unsigned char*>(data);size--;++p)h=(h^*p)*0x100000001b3ull;return h;}
+constexpr uint64_t hashSeed=0xcbf29ce484222325ull,gripMagic=0x31305049524754ull; // TGRIP01
+// One field list for both directions. F: bool(void*,size_t).
+template<class F>bool gripFields(SavedGrip& g,uint32_t& fingers,F&& io){
+ auto& p=g.profile;const auto pod=[&](auto& v){return io(&v,sizeof(v));};
+ if(!(pod(g.rig)&&pod(g.side)&&pod(p.type)&&pod(p.prop)&&pod(p.palms)&&pod(p.support)&&pod(p.primaryToWeapon)&&pod(p.supportProp)&&
+      pod(p.primaryPalm)&&pod(p.primaryProp)&&pod(fingers))||!fingers||fingers>80)return false;
+ p.fingers.resize(fingers);p.supportFingers.resize(fingers);
+ return io(p.fingers.data(),fingers*sizeof(Matrix))&&io(p.supportFingers.data(),fingers*sizeof(Matrix));
+}
+bool validGrip(const SavedGrip& g){
+ const auto pose=[](const circlevr::Pose& a){const auto& q=a.orientation;const float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w,l=circlevr::length(a.position);return std::isfinite(n)&&std::abs(n-1)<.01f&&std::isfinite(l)&&l<2;};
+ const auto& p=g.profile;
+ return g.rig&&g.side<2&&p.type&&valid(p.prop)&&valid(p.palms[0])&&valid(p.palms[1])&&valid(p.supportProp)&&valid(p.primaryPalm)&&valid(p.primaryProp)&&
+  pose(p.support)&&pose(p.primaryToWeapon)&&std::all_of(p.fingers.begin(),p.fingers.end(),[](auto& m){return valid(m);})&&
+  std::all_of(p.supportFingers.begin(),p.supportFingers.end(),[](auto& m){return valid(m);});
+}
+std::vector<char> writeGrips(std::vector<SavedGrip> grips){
+ std::vector<char> out;const auto put=[&](const void* v,size_t n){out.insert(out.end(),static_cast<const char*>(v),static_cast<const char*>(v)+n);return true;};
+ put(&gripMagic,8);for(auto& g:grips){auto fingers=uint32_t(g.profile.fingers.size());gripFields(g,fingers,put);}
+ const auto sum=hashBytes(hashSeed,out.data(),out.size());put(&sum,8);return out;
+}
+std::vector<SavedGrip> readGrips(const std::vector<char>& in){
+ uint64_t magic{},sum{};if(in.size()<16)return {};
+ const size_t end=in.size()-8;memcpy(&magic,in.data(),8);memcpy(&sum,in.data()+end,8);
+ if(magic!=gripMagic||sum!=hashBytes(hashSeed,in.data(),end))return {};
+ std::vector<SavedGrip> out;size_t at=8;
+ while(at<end){
+  SavedGrip g;uint32_t fingers{};
+  if(!gripFields(g,fingers,[&](void* v,size_t n){if(n>end-at)return false;memcpy(v,in.data()+at,n);at+=n;return true;}))return {};
+  auto& p=g.profile;p.ready=p.primaryReady=p.supportReady=p.aimedSupport=p.primaryAuthored=true;
+  if(validGrip(g))out.push_back(std::move(g));
+ }
+ return out;
+}
+std::wstring gripFile(){
+ wchar_t root[MAX_PATH]{};const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",root,MAX_PATH);
+ return n&&n<MAX_PATH?std::wstring(root)+L"\\KHARVOX THIEF\\weapon-grips.bin":std::wstring{};
+}
+void saveGrips(std::vector<SavedGrip> grips){
+ // Learned inside the native skinning lock: write from a thread of our own.
+ static std::mutex pendingMutex,fileMutex;static std::vector<SavedGrip> pending;
+ {std::lock_guard lock(pendingMutex);pending=std::move(grips);}
+ std::thread([]{
+  std::lock_guard file(fileMutex);std::vector<SavedGrip> now;{std::lock_guard lock(pendingMutex);now.swap(pending);}
+  const auto path=gripFile();if(now.empty()||path.empty())return;
+  CreateDirectoryW(path.substr(0,path.rfind(L'\\')).c_str(),nullptr);
+  const auto bytes=writeGrips(now);const auto temp=path+L".tmp";FILE* f{};if(_wfopen_s(&f,temp.c_str(),L"wb"))return;
+  const bool written=fwrite(bytes.data(),1,bytes.size(),f)==bytes.size();const bool ok=!fclose(f)&&written&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING);
+  logf("ALPHA weapon grips saved=%d count=%zu",ok,now.size());
+ }).detach();
+}
+void loadGrips(){
+ const auto path=gripFile();FILE* f{};if(path.empty()||_wfopen_s(&f,path.c_str(),L"rb"))return;
+ std::vector<char> bytes(4u<<20);bytes.resize(fread(bytes.data(),1,bytes.size(),f));fclose(f);
+ savedGrips=readGrips(bytes);logf("ALPHA weapon grips loaded count=%zu bytes=%zu",savedGrips.size(),bytes.size());
+}
 struct FingerJob {
  uintptr_t record{},command{},cpu{},upload{};
  FingerGestureSample gesture{};
@@ -133,6 +197,7 @@ struct State {
  std::array<FingerJob,4> fingerJobs{};
  unsigned nextFingerJob{};
  Local referencePalms[2]{},referenceWrists[2]{};
+ uint64_t rig{};
  bool matches(const NativePlayerSample& p,uintptr_t a,uintptr_t s,uintptr_t assetPointer)const{
   return handle==p.handle&&generation==p.generation&&skeleton==s&&asset==assetPointer;
  }
@@ -233,6 +298,9 @@ struct State {
    }
    gestureQualified=gestureQualified&&f.gestureBone;
   }
+  rig=hashBytes(hashSeed,&total,sizeof(total));rig=hashBytes(rig,palmBind,sizeof(palmBind));
+  rig=hashBytes(rig,referencePalms,sizeof(referencePalms));rig=hashBytes(rig,referenceWrists,sizeof(referenceWrists));
+  for(const auto& f:fingers){rig=hashBytes(rig,&f.nameHash,sizeof(f.nameHash));rig=hashBytes(rig,&f.reference,sizeof(f.reference));rig=hashBytes(rig,&f.bind,sizeof(f.bind));}
   player=p.player;handle=p.handle;generation=p.generation;anim=a;skeleton=s;asset=ap;
   // Cassie's render LOD can omit the complete secondary finger segment.
   // Match her rig and the actual contiguous range of named palm descendants.
@@ -248,7 +316,7 @@ struct State {
     fingerSegment=i;fingerFirst=first;break;
    }
   }
-  logf("ALPHA weapon grip layout owner=%p total=%u primary=%u fingers=%u/%u mirror=%d; compact reference mapped by native procedural flags",(void*)player,total,primary,counts[0],counts[1],mirrorQualified);
+  logf("ALPHA weapon grip layout owner=%p rig=%016llx total=%u primary=%u fingers=%u/%u mirror=%d; compact reference mapped by native procedural flags",(void*)player,(unsigned long long)rig,total,primary,counts[0],counts[1],mirrorQualified);
   return true;
  }
  Profile* profile(){for(auto& p:profiles)if(p.handle==weaponHandle&&p.generation==weaponGeneration){
@@ -257,6 +325,28 @@ struct State {
    p.weapon=currentWeapon;
   }return &p;
  }return nullptr;}
+ Profile& add(Profile p){if(profiles.size()==16)profiles.erase(profiles.begin());profiles.push_back(std::move(p));return profiles.back();}
+ // Every picked gun is a new native object. Reuse the grip learned on the same
+ // model, so the support hand need not wait for the equip animation to settle.
+ Profile* reuse(uint32_t type){
+  const Profile* known{};
+  if(type)for(const auto& p:profiles)if(p.type==type&&p.ready&&p.primaryReady&&p.supportReady&&(!known||p.aimedSupport>=known->aimedSupport))known=&p;
+  const bool session=known&&known->aimedSupport;
+  if(type&&rig&&!session)for(const auto& g:savedGrips)if(g.rig==rig&&g.side==primarySide&&g.profile.type==type&&g.profile.fingers.size()==fingers.size())known=&g.profile;
+  if(!known)return nullptr;
+  auto p=*known;p.weapon=currentWeapon;p.handle=weaponHandle;p.generation=weaponGeneration;
+  p.stableSince=updated;p.supportSince=p.supportLast=p.propSince=p.propLast=p.aimedSince=p.aimedLast=0;
+  logf("ALPHA weapon grip reused weapon=%p generation=%u type=%08x aimed=%d source=%s; same model",(void*)p.weapon,p.generation,type,p.aimedSupport,!session&&p.aimedSupport?"saved":"session");
+  return &add(std::move(p));
+ }
+ void remember(const Profile& p){
+  if(!rig||!p.type||!p.ready||!p.primaryReady||!p.supportReady||!p.aimedSupport||p.referenceSupport||p.referencePrimary||
+     p.fingers.size()!=fingers.size()||p.supportFingers.size()!=fingers.size())return;
+  SavedGrip g{rig,primarySide,p};if(!validGrip(g))return;
+  std::erase_if(savedGrips,[&](const auto& o){return o.rig==rig&&o.side==primarySide&&o.profile.type==p.type;});
+  if(savedGrips.size()==256)savedGrips.erase(savedGrips.begin());
+  savedGrips.push_back(std::move(g));saveGrips(savedGrips);
+ }
 };
 std::mutex mutex;State state;
 std::atomic<uintptr_t> scheduledFingerAnim{};
@@ -551,7 +641,8 @@ void skinningWeaponGrip(State& s){
    if(p->keepLeftGrip&&p->ready&&p->fingers.size()==s.fingers.size()&&p->supportFingers.size()==s.fingers.size())
     for(size_t i=0;i<s.fingers.size();++i)if(s.fingers[i].hand==0)p->supportFingers[i]=p->fingers[i];
    if(!p->ready){p->fingers=p->supportFingers;p->prop=p->supportProp;p->ready=true;p->mirroredSource=false;}
-   logf("ALPHA two-hand native AIM fingers captured weapon=%p count=%zu mirrored=%d",(void*)p->weapon,p->supportFingers.size(),p->aimedMirroredSource);}
+   logf("ALPHA two-hand native AIM fingers captured weapon=%p count=%zu mirrored=%d",(void*)p->weapon,p->supportFingers.size(),p->aimedMirroredSource);
+   s.remember(*p);}
  }
  if(!s.apply)return;
  const auto& fingers=(s.supportHeld||(s.primaryHeld&&p->supportReady))&&p->supportFingers.size()==s.fingers.size()?p->supportFingers:p->fingers;
@@ -628,7 +719,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // Side1 alone is insufficient during pickup/restore: the native prop can
  // still be at a holster or the opposite hand. Do not learn that transition.
  if(!controllerWeaponPrimaryAttached(p,weapon))return;
- uint32_t type{};if(lostLegacy()&&readField(weapon+0x860,type))modelGrip_=legacyGripFit(equippedLegacyAttachmentType(weapon,type));
+ uint32_t type{};if(readField(weapon+gameRva(0x820,0x860),type)&&lostLegacy())modelGrip_=legacyGripFit(type=equippedLegacyAttachmentType(weapon,type));
  if(!(alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state))&&
     !trackedFirstPersonArms(p.body,p.state))return;
  if(!ensureLayout(p,anim,skeleton,asset))return;
@@ -646,7 +737,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // Observed rifle: dominant prop 7.3cm from palm; the opposite-cover support
  // prop is27.6cm away. Do not learn that support pose as a primary-hand grip.
  // Unqualified weapons remain native; no pistol pose is reused for a rifle.
- auto* profile=s.profile();
+ auto* profile=s.profile();if(!profile&&!modelGrip_)profile=s.reuse(type);
  const auto close=[](const Local& a,const Local& b){return std::abs(a.rotation.x*b.rotation.x+a.rotation.y*b.rotation.y+a.rotation.z*b.rotation.z+a.rotation.w*b.rotation.w)>.999f&&circlevr::length(a.position-b.position)<.003f;};
  // A pistol can have BOTH locators within5cm. Distance alone cannot reject
  // its dominant hand. An already qualified exact prop is stronger evidence;
@@ -674,7 +765,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // sidearm is still transitioning to its native aim pose on first equip.
  const bool fitSidearm=lostLegacy()&&p.body!=BodyContext::Cover&&weaponState!=3&&s.updated>=s.captureAfter&&controllerWeaponSlot(p,weapon)==0;
  const bool fitModel=modelGrip_&&weaponState!=3&&s.updated>=s.captureAfter;
- if(!profile&&(source||fitModel||fitSidearm)){if(s.profiles.size()==8)s.profiles.erase(s.profiles.begin());s.profiles.push_back({weapon,weaponHandle,generation,wanted});profile=&s.profiles.back();profile->mirroredSource=oppositeSource;profile->stableSince=s.updated;}
+ if(!profile&&(source||fitModel||fitSidearm)){profile=&s.add({weapon,weaponHandle,generation,type,wanted});profile->mirroredSource=oppositeSource;profile->stableSince=s.updated;}
  if(!profile)return;
  if(fitModel&&!profile->supportReady&&bindLegacyGrip(*modelGrip_,s,*profile,main))
   logf("TLL fitted both grips on equip type=%08x weapon=%p generation=%u side=%u",type,(void*)weapon,generation,main);
@@ -888,6 +979,7 @@ void installWeaponGrip(){
   unsigned char actual[sizeof(expected)]{};
   if(!readMemory(base+gameRva(0x1727b16,0x181aac1),actual,sizeof(actual))||memcmp(actual,expected,sizeof(actual))){logf("ALPHA weapon grip rejected: skinning upload signature");return;}
   auto* hook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+gameRva(0x1727b16,0x181aac1)),skinningGrip));installed=bool(*hook);
+  if(installed){std::lock_guard lock(mutex);loadGrips();}
   logf("ALPHA native weapon grip installed=%d; primary prop before tracked IK, per-weapon finger pose before locked upload",installed);
   const unsigned char outputSig[]{0x49,0x8b,0x54,0x9c,0x08,0x49,0x8b,0x4c,0x9c,0x10,0xe8,0x41,0xee,0x9e,0x00};
   const unsigned char legacyOutputSig[]{0x49,0x8b,0x54,0x9c,0x08,0x49,0x8b,0x4c,0x9c,0x10,0xe8,0x81,0x20,0xa3,0x00};

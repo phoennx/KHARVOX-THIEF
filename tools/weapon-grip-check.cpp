@@ -36,6 +36,32 @@ void require(bool v,const char* msg){if(!v)throw std::runtime_error(msg);}
 static_assert(thief::inventoryWeaponClass(0x140000000,0x142946aa8)); // RPG
 static_assert(thief::inventoryWeaponClass(0x140000000,0x14294a9e8));
 static_assert(!thief::inventoryWeaponClass(0x140000000,0x142949130)); // empty-hand placeholder
+void checkReusedGrip(){
+ using namespace thief;
+ State s;s.updated=5000;Profile a;a.weapon=1;a.handle=2;a.generation=3;a.type=7;a.ready=a.primaryReady=a.supportReady=a.aimedSupport=true;a.support.position={0,0,.4f};a.aimedSince=9;
+ auto hip=a;hip.handle=4;hip.aimedSupport=false;hip.support.position={0,0,.3f};auto raw=a;raw.handle=5;raw.type=8;raw.supportReady=false;
+ s.profiles={a,hip,raw};s.currentWeapon=10;s.weaponHandle=11;s.weaponGeneration=12;
+ require(!s.reuse(0)&&!s.reuse(8)&&!s.reuse(9)&&!s.profile(),"only a fully learned grip of the same model is reused");
+ const auto* p=s.reuse(7);
+ require(p&&p==s.profile()&&p->weapon==10&&p->aimedSupport&&p->support.position.z==.4f&&!p->aimedSince&&p->stableSince==5000,"a new gun starts with the best grip of its model");
+ for(unsigned i=0;i<40;++i){++s.weaponHandle;require(s.reuse(7)&&s.profile()&&s.profiles.size()<=16,"repeated pickups stay bounded and keep the grip");}
+}
+void checkSavedGrips(){
+ using namespace thief;
+ const Local unit{{1,1,1,0},Quat::identity(),{.01f,0,0},0};State s;s.rig=77;s.fingers.resize(2);
+ Profile p;p.type=7;p.ready=p.primaryReady=p.supportReady=p.aimedSupport=true;p.prop=p.palms[0]=p.palms[1]=p.supportProp=p.primaryPalm=p.primaryProp=unit;
+ p.support={Quat::identity(),{0,0,.4f}};p.primaryToWeapon=p.support;p.fingers=p.supportFingers={transform(unit),transform(unit)};
+ savedGrips={{77,1,p}};auto bytes=writeGrips(savedGrips);auto back=readGrips(bytes);
+ require(back.size()==1&&back[0].rig==77&&back[0].profile.support.position.z==.4f&&!memcmp(back[0].profile.fingers.data(),p.fingers.data(),2*sizeof(Matrix)),"saved grips survive a round trip");
+ savedGrips=back;s.weaponHandle=5;require(s.reuse(7)&&s.profile()->aimedSupport&&s.profile()->ready,"a new session starts with the saved grip");
+ State other;other.rig=78;other.fingers.resize(2);require(!other.reuse(7),"another character never takes this grip");
+ other.rig=77;other.primarySide=0;require(!other.reuse(7),"the other weapon hand learns its own grip");
+ auto cut=bytes;cut.pop_back();require(readGrips(cut).empty(),"a truncated file is ignored");
+ cut=bytes;cut[40]^=1;require(readGrips(cut).empty()&&readGrips({}).empty(),"a damaged file is ignored");
+ auto bad=p;bad.support.position.x=NAN;require(readGrips(writeGrips({{77,1,bad}})).empty(),"an invalid grip is dropped");
+ savedGrips.clear();bad=p;bad.referenceSupport=true;s.remember(bad);bad=p;bad.aimedSupport=false;s.remember(bad);
+ require(savedGrips.empty(),"only a grip learned from native aim is kept");
+}
 thief::State checkNativePistolReference(){
  using namespace thief;
  std::ifstream file("research/cold-grip-r037/pistol-reference-fixture.bin",std::ios::binary);
@@ -81,7 +107,7 @@ thief::State checkNativePistolReference(){
  printf("Native pistol fixture: finger reconstruction maximum error %.6f; cold start, avatar scale and layout rejection passed.\n",error);
  return originalRig;
 }
-int main(int argc,char** argv){try{
+int main(int argc,char** argv){try{checkReusedGrip();checkSavedGrips();puts("Grip reuse and saved grips passed.");
  using namespace thief;
  if(argc==2&&!strcmp(argv[1],"--layout")){
   printf("State size=%zu player=%zu handle=%zu anim=%zu skeleton=%zu asset=%zu profiles=%zu generation=%zu currentWeapon=%zu capture=%zu supportHeld=%zu\n",sizeof(State),offsetof(State,player),offsetof(State,handle),offsetof(State,anim),offsetof(State,skeleton),offsetof(State,asset),offsetof(State,profiles),offsetof(State,generation),offsetof(State,currentWeapon),offsetof(State,capture),offsetof(State,supportHeld));

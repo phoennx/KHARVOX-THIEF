@@ -89,6 +89,8 @@ NativeObjectIdentity holsteringWeaponForPlayer(const NativePlayerSample&);
 // True while the player's own controller draw (shoulder/hip/stick) for this
 // inventory slot is pending, so native code may switch to it.
 bool controllerWeaponDrawPending(const NativePlayerSample&,int slot);
+// Queue the same draw as a holster grab, e.g. for a gun just picked up.
+bool requestControllerWeaponDraw(const NativePlayerSample&,int slot);
 void resetManualClimb();
 bool firstPersonManualClimb(const NativePlayerSample&,const hands::Snapshot&,const std::array<bool,2>&,XINPUT_GAMEPAD&);
 }
