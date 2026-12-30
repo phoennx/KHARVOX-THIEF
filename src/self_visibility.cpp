@@ -19,11 +19,13 @@ struct GearDraw {
  uintptr_t mesh{},slot{};uint8_t locator{};bool coil{};int inventorySlot{-1};
  NativeObjectIdentity strap{}; // When present, the drawable belongs to this child of prop.
  bool characterCloth{},holstering{};
- bool leaving{}; // In a hand since the last commit; the frame being drawn can still show it stowed.
+ bool leaving{}; // Off the body since the last commit; the frame being drawn can still show it there.
+ bool held{}; // In a hand at this commit; the frame being drawn can already show it stowed.
 };
 struct Heads {
  std::unordered_map<uintptr_t,GearDraw> gear;
  std::unordered_set<uint32_t> bodyGroups;
+ std::unordered_map<uintptr_t,uint64_t> body; // Hidden drawables of the player's own mesh, and when last listed.
  uintptr_t handle{},player{},mesh{};uint64_t tick{};uint32_t generation{};unsigned count{};std::array<uintptr_t,64> drawables{};
 };
 std::atomic<std::shared_ptr<const Heads>> heads;
@@ -54,6 +56,21 @@ NativeObjectIdentity identityAt(uintptr_t address){
  NativeObjectIdentity id{};
  if(!readField(address,id.handle)||!readField(address+8,id.generation))return {};
  return id;
+}
+// The frame lists stay valid for the few frames the simulation runs ahead.
+constexpr uint64_t frameListMs=100;
+bool fresh(const Heads& h){return GetTickCount64()-h.tick<frameListMs;}
+bool handLocator(uint32_t tag){return tag==0x61a48e01||tag==0xe446a2ce;}
+// A gun listed in a hand is drawn at its holster one frame before the next
+// commit lists it there. Its locator already names the holster by then.
+bool heldGunStowed(const Heads& h,const GearDraw& g){
+ const NativeObjectIdentity owner{h.handle,h.generation};
+ const auto player=resolveNativeIdentity(owner,field),prop=resolveNativeIdentity(g.prop,field);
+ uintptr_t loc{},entries{};uint32_t count{},tag{};uint8_t locator{};
+ return player&&prop&&identityAt(prop+gameRva(0x4c0,0x4e0))==owner&&
+  readField(prop+gameRva(0x678,0x688),locator)&&readField(player+0x1e0,loc)&&loc&&
+  readField(loc+4,count)&&locator<count&&readField(loc+8,entries)&&entries&&
+  readField(entries+size_t(locator)*48+32,tag)&&tag&&!handLocator(tag);
 }
 void collectGear(Heads& h,NativeObjectIdentity holstering){
  const NativeObjectIdentity owner{h.handle,h.generation};
@@ -96,7 +113,17 @@ void collectGear(Heads& h,NativeObjectIdentity holstering){
   }
   if(!readField(prop+gameRva(0x678,0x688),locator)||locator>=count)return;
   auto entry=entries+size_t(locator)*48;
-  if(!readField(entry+32,tag)||tag==0x61a48e01||tag==0xe446a2ce)return;
+  if(!readField(entry+32,tag))return;
+  if(handLocator(tag)){
+   if(inventorySlot!=0&&inventorySlot!=1)return;
+   GearDraw gear{.prop=id,.locator=locator,.inventorySlot=inventorySlot,.held=true};
+   collectMesh(prop,gear);
+   if(inventorySlot==1){
+    gear.strap=attachedRifleStrap(prop,id,base,field,lostLegacy());
+    if(gear.strap.valid())collectMesh(resolveNativeIdentity(gear.strap,field),gear);
+   }
+   return;
+  }
   GearDraw gear{.prop=id,.locator=locator,.inventorySlot=inventorySlot};
   if(tag!=0x9706055e){
    uintptr_t ptr{};char name[96]{};
@@ -135,11 +162,15 @@ void filter(safetyhook::Context& c){
  const auto h=heads.load(std::memory_order_acquire);if(!h)return;
  if(lostLegacy()&&!lostLegacyFirstPersonActive())return;
  auto gear=h->gear.find(c.rdi);
+ if(gear!=h->gear.end()&&gear->second.held){
+  if(heldGunStowed(*h,gear->second))c.rflags|=uintptr_t(1)<<6;
+  return;
+ }
  if(gear!=h->gear.end()){
   // The simulation already runs a later frame than the one drawn here. Its
   // live state drew a gun at its holster for one frame on every holster and
   // draw, and when the native heap moved it. Trust the frame's own list.
-  if(GetTickCount64()-h->tick<100){c.rflags|=uintptr_t(1)<<6;return;}
+  if(fresh(*h)){c.rflags|=uintptr_t(1)<<6;return;}
   const auto& g=gear->second;NativeObjectIdentity owner{h->handle,h->generation};
   auto prop=resolveNativeIdentity(g.prop,field);uintptr_t mesh{},draw{};uint8_t locator{};
   const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -161,6 +192,9 @@ void filter(safetyhook::Context& c){
    }
   }
  }
+ // Same rule for the player's own mesh: its drawables move in memory, and a
+ // failed live check showed the arms and the outfit for one frame.
+ if(h->body.contains(c.rdi)&&fresh(*h)){c.rflags|=uintptr_t(1)<<6;return;}
  bool match=false;for(unsigned i=0;i<h->count;++i)if(h->drawables[i]==c.rdi){match=true;break;}
  uint32_t hash{};char name[96]{};
  // A newly streamed LOD or relocated drawable can appear after camera commit.
@@ -210,12 +244,18 @@ void updateAlphaSelfVisibility(const NativePlayerSample& player,bool active,bool
   heads.store({});clearBodyVisibility();return;
  }
  auto h=std::make_shared<Heads>();h->handle=player.handle;h->generation=player.generation;h->tick=GetTickCount64();
- if(!owned(*h,h->player,h->mesh)){heads.store({});clearBodyVisibility();return;}
+ const bool recent=previous&&previous->handle==h->handle&&previous->generation==h->generation&&h->tick-previous->tick<frameListMs;
+ // A move of the player object fails these reads for one commit only.
+ if(!owned(*h,h->player,h->mesh)){if(!recent){heads.store({});clearBodyVisibility();}return;}
  collectGear(*h,holsteringWeaponForPlayer(player));
- if(previous&&previous->handle==h->handle&&previous->generation==h->generation&&h->tick-previous->tick<100)
-  for(auto [draw,gear]:previous->gear)if(!gear.leaving&&(gear.inventorySlot==0||gear.inventorySlot==1)){gear.leaving=true;h->gear.emplace(draw,gear);}
+ if(recent)for(auto [draw,gear]:previous->gear)if(!gear.leaving&&!gear.held){
+  const auto now=h->gear.find(draw);
+  if(now==h->gear.end()||now->second.held){gear.leaving=true;h->gear.insert_or_assign(draw,gear);}
+ }
  prepareBodyVisibility(h->player,h->handle,h->generation,h->mesh);
  const auto mesh=h->mesh;
+ if(recent)for(const auto& [draw,listed]:previous->body)
+  if(h->tick-listed<frameListMs&&!hasPreparedHands(mesh,draw))h->body.emplace(draw,listed);
  uintptr_t records{};uint32_t count{};
  if(!readField(mesh+8,records)||!readField(mesh+0x14,count)||!records||!count||count>128){
   // Keep ownership even if this transient table cannot be enumerated yet;
@@ -228,13 +268,16 @@ void updateAlphaSelfVisibility(const NativePlayerSample& player,bool active,bool
    if(alphaSettings().bodyVisibility==BodyVisibility::HandsOnly)h->bodyGroups.insert(id);
   for(unsigned j=0;j<lods;++j){
    uintptr_t drawable{};uint32_t hash{};char name[96]{};
-   if(!readField(group+j*32,drawable)||!drawable||!headAsset(drawable,hash,name)||hash!=id||headAttachmentType(name)||
+   if(!readField(group+j*32,drawable)||!drawable)continue;
+   if(alphaSettings().bodyVisibility==BodyVisibility::HandsOnly&&!hasPreparedHands(mesh,drawable))h->body.insert_or_assign(drawable,h->tick);
+   if(!headAsset(drawable,hash,name)||hash!=id||headAttachmentType(name)||
       (alphaSettings().bodyVisibility==BodyVisibility::HandsOnly&&wornAttachmentAsset(name)))continue;
+   h->body.insert_or_assign(drawable,h->tick);
    if(h->count<h->drawables.size())h->drawables[h->count++]=drawable;
    if(j==0&&(!previous||previous->mesh!=mesh||previous->count==0))logf("ALPHA owned self-view mesh identified asset=%s id=%08x lods=%u; body group retained",name,id,lods);
   }
  }
- uintptr_t current{},currentMesh{};if(!owned(*h,current,currentMesh)){heads.store({});clearBodyVisibility();return;}
+ uintptr_t current{},currentMesh{};if(!owned(*h,current,currentMesh)){if(!recent){heads.store({});clearBodyVisibility();}return;}
  // Publish one immutable policy/list, rather than separate enabled/time bits.
  // Its lifetime follows view mode and validated ownership, not a150ms timer.
  heads.store(h,std::memory_order_release);
