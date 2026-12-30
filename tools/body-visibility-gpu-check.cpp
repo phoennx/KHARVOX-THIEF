@@ -64,6 +64,12 @@ int main(int argc,char** argv){
   assert(fixture.run(reinterpret_cast<uintptr_t>(submesh.data()),list.Get(),&view)==0x12345678);snapshot(batch*2);
   list->DrawIndexedInstanced(3,1,0,0,0);snapshot(batch*2+1);
  }
+ // The native heap keeps moving the player's mesh: every move prepares new
+ // parts with the same indices. A long session must not run out of buffers.
+ const std::vector<uint16_t> hand(60000,1);
+ for(unsigned moves=0;moves<2*resourceBudget/(hand.size()*2);++moves){Part moved;moved.indices=hand;assert(upload(moved,list.Get()));}
+ Part other;other.indices=std::vector<uint16_t>(60000,2);assert(upload(other,list.Get()));
+ Part again;again.indices=hand;assert(upload(again,list.Get())&&again.view.BufferLocation!=other.view.BufferLocation);
  ok(list->Close());ID3D12CommandList* lists[]{list.Get()};queue->ExecuteCommandLists(1,lists);
  ComPtr<ID3D12Fence> fence;ok(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);assert(event);ok(queue->Signal(fence.Get(),1));ok(fence->SetEventOnCompletion(1,event));assert(WaitForSingleObject(event,10000)==WAIT_OBJECT_0);CloseHandle(event);
  ok(rb->Map(0,nullptr,&ptr));auto* pixels=static_cast<unsigned char*>(ptr);

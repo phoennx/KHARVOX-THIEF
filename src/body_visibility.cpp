@@ -56,8 +56,12 @@ constexpr BodyMeshLayout tllBody{0xa4,0x3d8,0x3e0,0x190,0x188,0x187decc};
 BodyMeshLayout bodyLayout=u4Body;
 // Never reclaim a buffer while an already recorded eye can still reference
 // it. Bounded process-lifetime retirement avoids per-draw fences/waits.
+// Parts with the same indices share one buffer: the native heap keeps moving
+// the player's mesh, and one buffer per move used up the budget in a long
+// session, which then hid the hands until the game was restarted.
+struct IndexBuffer {std::vector<uint16_t> indices;ComPtr<ID3D12Resource> buffer;ComPtr<ID3D12Device> device;D3D12_INDEX_BUFFER_VIEW view{};};
 std::mutex resourcesMutex;
-std::vector<ComPtr<ID3D12Resource>> resources;
+std::vector<IndexBuffer> resources;
 size_t resourceBytes{};
 constexpr size_t resourceBudget=64*1024*1024;
 
@@ -136,14 +140,16 @@ bool upload(Part& p,ID3D12GraphicsCommandList* list){
  const size_t bytes=p.indices.size()*2;if(!bytes)return false;
  ComPtr<ID3D12Device> device;if(FAILED(list->GetDevice(IID_PPV_ARGS(&device))))return false;
  if(p.buffer&&p.device.Get()==device.Get())return true;
- std::lock_guard resourceLock(resourcesMutex);if(bytes>resourceBudget-resourceBytes)return false;
+ std::lock_guard resourceLock(resourcesMutex);
+ for(const auto& r:resources)if(r.device.Get()==device.Get()&&r.indices==p.indices){p.view=r.view;p.buffer=r.buffer;p.device=device;return true;}
+ if(bytes>resourceBudget-resourceBytes)return false;
  D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
  D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;desc.Width=bytes;desc.Height=1;desc.DepthOrArraySize=1;desc.MipLevels=1;desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
  ComPtr<ID3D12Resource> buffer;
  if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&buffer))))return false;
  void* mapped{};D3D12_RANGE empty{0,0};if(FAILED(buffer->Map(0,&empty,&mapped)))return false;
  memcpy(mapped,p.indices.data(),bytes);D3D12_RANGE written{0,bytes};buffer->Unmap(0,&written);
- p.view={buffer->GetGPUVirtualAddress(),UINT(bytes),DXGI_FORMAT_R16_UINT};p.buffer=buffer;p.device=device;resources.push_back(buffer);resourceBytes+=bytes;
+ p.view={buffer->GetGPUVirtualAddress(),UINT(bytes),DXGI_FORMAT_R16_UINT};p.buffer=buffer;p.device=device;resources.push_back({p.indices,buffer,device,p.view});resourceBytes+=bytes;
  return true;
 }
 // The render thread draws a frame older than the live state. A profile stays
