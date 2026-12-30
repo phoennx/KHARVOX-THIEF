@@ -1,0 +1,45 @@
+#pragma once
+#include "common/pose.hpp"
+#include "native_identity.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace thief {
+// Distance grab: hold the empty weapon hand over a weapon lying in the world
+// and squeeze the grip. World units are metres times the world scale; native
+// poses face +Z.
+struct WeaponGrabView {circlevr::Pose eye,hand;float scale{1};};
+constexpr float weaponGrabReachMetres=4.f,weaponGrabTouchMetres=.35f;
+// Lower is better, negative is out of reach. A weapon counts when the hand
+// covers it as seen from the eyes, or when the controller points at it.
+inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool current){
+ using namespace circlevr;
+ const auto toWeapon=weapon-v.hand.position,fromEye=weapon-v.eye.position,eyeToHand=v.hand.position-v.eye.position;
+ const float distance=length(toWeapon)/v.scale,sight=length(fromEye);
+ if(!(distance<=weaponGrabReachMetres)||!(sight>.001f))return -1; // also refuses NaN
+ if(distance<=weaponGrabTouchMetres)return distance*.01f;
+ const auto seen=fromEye*(1/sight);
+ if(dot(rotate(v.eye.orientation,{0,0,1}),seen)<.5f)return -1; // outside a 60 degree gaze cone
+ const auto degrees=[](Vec3 a,Vec3 b){return std::acos(std::clamp(dot(a,b),-1.f,1.f))*57.2957795f;};
+ const float reach=length(eyeToHand);
+ const float covered=reach>.05f*v.scale?degrees(eyeToHand*(1/reach),seen):180.f;
+ const float pointed=degrees(rotate(v.hand.orientation,{0,0,1}),normalize(toWeapon));
+ // The held target keeps a wider cone, so a trembling hand does not lose it.
+ const float slack=current?1.4f:1.f;
+ if(!(covered<=9*slack||pointed<=15*slack))return -1;
+ return std::min(covered/9,pointed/15)/slack+distance*.1f;
+}
+// One pickup per squeeze. The squeeze must start on an empty hand.
+class WeaponGrabPress {
+ bool armed{},reserved{};
+public:
+ struct Result {bool pressed{},consumed{};};
+ Result update(bool eligible,bool down,bool target){
+  if(!down){armed=eligible;reserved=false;return {};}
+  const bool pressed=armed&&eligible&&target;
+  armed=false;if(pressed)reserved=true;
+  return {pressed,reserved};
+ }
+};
+}

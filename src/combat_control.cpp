@@ -13,6 +13,7 @@
 #include "gun_accuracy.hpp"
 #include "sniper_scope.hpp"
 #include "weapon_idle_guard.hpp"
+#include "weapon_grab.hpp"
 #include <safetyhook.hpp>
 #include <atomic>
 #include <array>
@@ -138,6 +139,7 @@ void crouchAim(safetyhook::Context& c){
  if(alphaFlatTestEnabled()||!alphaSettings().controllers||!alphaSettings().armIK||!firstPersonActive()||
     pointer(c.rcx)!=image()+0x28fa708)return;
  NativePlayerSample p;if(!combatOwner(c.rcx,p)||p.weapon!=c.rcx)return;
+ processWeaponGrab(p);
  if(processControllerWeaponChoice(p))return;
  // A saved/picked-up left-hand binding can disagree with the controller's
  // side. Reconcile both through its native immediate hand setter after draw.
@@ -731,6 +733,7 @@ void installShotControl(){
 }
 void installCombatControl(){
  WeaponIdleGuard::install();
+ installWeaponGrab();
  if(lostLegacy()){
   installLaserSight();
   installSniperScope();
@@ -768,6 +771,7 @@ void installCombatControl(){
     if(!lostLegacyFirstPersonActive())return;
     const auto p=observeNativePlayer();
     if(!p.weapon||ctx.rcx!=p.weapon||pointer(p.weapon+0x108)!=p.player||!controllerWeaponState(p.body,p.state))return;
+    processWeaponGrab(p);
     if(processControllerWeaponChoice(p))return;
     const auto held=activeControllerWeapon(p);
     if(held&&handSetterReady){
