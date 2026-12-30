@@ -52,7 +52,7 @@ void translatedSymbol(safetyhook::Context& registers){
   uint32_t(registers.rdi),unsigned(c.route),unsigned(c.profiles[0]),unsigned(c.profiles[1]),original,changed?result.data():original,changed);
 }
 }
-WORD publishControllerPromptContext(InputRoute route,const hands::Snapshot& sample,uint64_t now,bool ropeContact,bool ledgeAction,bool meleeHint,NativeObjectIdentity actor,bool scriptedGameplay,bool swordDuel,bool swapHands){
+WORD publishControllerPromptContext(InputRoute route,const hands::Snapshot& sample,uint64_t now,bool ropeContact,bool ledgeAction,bool meleeHint,NativeObjectIdentity actor,bool scriptedGameplay,bool swordDuel,bool swapHands,bool holdGrip){
  const bool active=sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100;
  // Serialized by the input poll mutex. A cinematic hint can be created once
  // while OpenXR briefly reports Unknown and retained by the native HUD.
@@ -73,10 +73,11 @@ WORD publishControllerPromptContext(InputRoute route,const hands::Snapshot& samp
  ControllerPromptContext context{route,profiles,active,ropeContact,ledgeAction,meleeHint&&actor.valid()};
  context.scriptedGameplay=scriptedGameplay;
  context.swordDuel=swordDuel;
+ context.holdGrip=holdGrip;
  context.swappedSticks=swapHands&&alphaSettings().leftLayout!=AlphaSettings::LeftLayout::StandardSticks;
  context.swappedFaces=swapHands&&alphaSettings().leftLayout==AlphaSettings::LeftLayout::Full;
  const bool eligible=physicalMeleeHintContext(context);
- if(active&&(!previousActive||scriptedGameplay!=previousScript||swordDuel!=previousDuel||route!=lastRoute||eligible!=previousMelee||session!=sample.session||bindings!=sample.bindingsEpoch||lastActor!=actor))meleeEpoch=(meleeEpoch+1)&0x3fff;
+ if(active&&(!previousActive||scriptedGameplay!=previousScript||swordDuel!=previousDuel||route!=lastRoute||eligible!=previousMelee||session!=sample.session||bindings!=sample.bindingsEpoch||lastActor!=actor))meleeEpoch=(meleeEpoch+1)&0x1fff;
  previousDuel=swordDuel;
  previousScript=scriptedGameplay;previousActive=active;lastRoute=route;
  previousMelee=eligible;session=sample.session;bindings=sample.bindingsEpoch;lastActor=actor;

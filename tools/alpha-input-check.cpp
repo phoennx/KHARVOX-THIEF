@@ -2279,6 +2279,20 @@ int main(int argc,char** argv){try{
   require(!buttons.reload&&(m.pad.wButtons&XINPUT_GAMEPAD_A)&&m.valid,"B answers the native jump prompt without a gun to reload, even with a grip held");
   canReload=true;route=InputRoute::Combat;m=step();
   require(!buttons.reload,"held jump never becomes a reload");
+  // Prompts name the controls this layout really uses, and only on foot.
+  ControllerPromptContext c{InputRoute::Combat,{profile,profile},true};c.holdGrip=true;c.meleeHintEpoch=0x1fff;
+  c=unpackControllerPromptContext(packControllerPromptContext(c,100),100);
+  require(c.holdGrip&&c.meleeHintEpoch==0x1fff&&!c.swappedSticks&&!c.swappedFaces,"hold-grip prompt flag round trip");
+  std::array<char,128> out{};
+  for(auto name:{"a_xb","x"})require(controllerPromptToken(name,c)=="ANALOG_R_UP","jump prompt shows stick up");
+  for(auto name:{"b_xb","c"})require(controllerPromptToken(name,c)=="ANALOG_R_DOWN","crouch/drop prompt shows stick down");
+  require(controllerPromptToken("ls_push",c)=="a_xb"&&controllerPromptToken("rb_xb",c)=="rs_push","focus shows A; grenade keeps right click");
+  require(remapControllerPrompt("+a_xb y_xb",c,out)&&std::string_view(out.data())==(profile==hands::Profile::Index?"+ANALOG_R_UP a_xb":"+ANALOG_R_UP x_xb"),"interact keeps the left lower face");
+  c.swappedSticks=c.swappedFaces=true;
+  require(controllerPromptToken("a_xb",c)=="ANALOG_L_UP"&&controllerPromptToken("b_xb",c)=="ANALOG_L_DOWN"&&
+   controllerPromptToken("ls_push",c)==(profile==hands::Profile::Index?"a_xb":"x_xb"),"left-hand layout prompts follow the swap");
+  c.swappedSticks=c.swappedFaces=false;c.route=InputRoute::Cinema;
+  require(controllerPromptToken("a_xb",c)=="a_xb"&&controllerPromptToken("b_xb",c)=="b_xb","menus keep the face buttons");
  }
  {
   GripReleaseHolster release;

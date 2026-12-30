@@ -16,16 +16,17 @@ struct ControllerPromptContext {
  bool scriptedGameplay{};
  bool swordDuel{};
  bool swappedSticks{},swappedFaces{};
+ bool holdGrip{};
 };
 // Four route bits: JournalPages is route 10. Keep profile fields separate.
 inline uint64_t packControllerPromptContext(const ControllerPromptContext& c,uint64_t now){
- return (uint64_t(uint32_t(now))<<32)|(c.active?(1|(uint64_t(c.route)<<1)|(uint64_t(c.profiles[0])<<5)|(uint64_t(c.profiles[1])<<8)|(uint64_t(c.ropeContact)<<11)|(uint64_t(c.ledgeAction)<<12)|(uint64_t(c.physicalMeleeHint)<<13)|(uint64_t(c.scriptedGameplay)<<14)|(uint64_t(c.swordDuel)<<15)|(uint64_t(c.meleeHintEpoch&0x3fff)<<16)|(uint64_t(c.swappedSticks)<<30)|(uint64_t(c.swappedFaces)<<31)):0);
+ return (uint64_t(uint32_t(now))<<32)|(c.active?(1|(uint64_t(c.route)<<1)|(uint64_t(c.profiles[0])<<5)|(uint64_t(c.profiles[1])<<8)|(uint64_t(c.ropeContact)<<11)|(uint64_t(c.ledgeAction)<<12)|(uint64_t(c.physicalMeleeHint)<<13)|(uint64_t(c.scriptedGameplay)<<14)|(uint64_t(c.swordDuel)<<15)|(uint64_t(c.meleeHintEpoch&0x1fff)<<16)|(uint64_t(c.holdGrip)<<29)|(uint64_t(c.swappedSticks)<<30)|(uint64_t(c.swappedFaces)<<31)):0);
 }
 inline ControllerPromptContext unpackControllerPromptContext(uint64_t word,uint64_t now){
  ControllerPromptContext c;
  if(!(word&1)||uint32_t(now)-uint32_t(word>>32)>250)return c;
  c.active=true;c.route=InputRoute((word>>1)&15);
- c.profiles={hands::Profile((word>>5)&7),hands::Profile((word>>8)&7)};c.ropeContact=bool(word&(1ull<<11));c.ledgeAction=bool(word&(1ull<<12));c.physicalMeleeHint=bool(word&(1ull<<13));c.scriptedGameplay=bool(word&(1ull<<14));c.swordDuel=bool(word&(1ull<<15));c.meleeHintEpoch=uint16_t((word>>16)&0x3fff);c.swappedSticks=bool(word&(1ull<<30));c.swappedFaces=bool(word&(1ull<<31));return c;
+ c.profiles={hands::Profile((word>>5)&7),hands::Profile((word>>8)&7)};c.ropeContact=bool(word&(1ull<<11));c.ledgeAction=bool(word&(1ull<<12));c.physicalMeleeHint=bool(word&(1ull<<13));c.scriptedGameplay=bool(word&(1ull<<14));c.swordDuel=bool(word&(1ull<<15));c.meleeHintEpoch=uint16_t((word>>16)&0x1fff);c.holdGrip=bool(word&(1ull<<29));c.swappedSticks=bool(word&(1ull<<30));c.swappedFaces=bool(word&(1ull<<31));return c;
 }
 // These are the game's Flash symbol names, not arbitrary letters in text.
 // PS cross is "x"; Xbox X is "x_xb". Do not confuse them.
@@ -107,6 +108,14 @@ inline std::string_view controllerPromptToken(std::string_view token,const Contr
  if(!c.active)return token;
  const bool onFoot=focusStickRoute(c.route);
  const bool left=knownPromptProfile(c.profiles[0]),right=knownPromptProfile(c.profiles[1]);
+ // HoldGripLayout: right stick up/down are jump/crouch, the lower face focuses.
+ // The stick always jumps; B only does without a gun, so never advertise it.
+ if(onFoot&&right&&c.holdGrip){
+  const auto face=nativePromptFace(token);
+  if(face==XINPUT_GAMEPAD_A)return c.swappedSticks?"ANALOG_L_UP":"ANALOG_R_UP";
+  if(face==XINPUT_GAMEPAD_B)return c.swappedSticks?"ANALOG_L_DOWN":"ANALOG_R_DOWN";
+  if(token=="ls_push"||token=="l3"||token=="l3_ps4")return controllerPromptFace("b_xb",c);
+ }
  if(onFoot&&right&&(token=="ls_push"||token=="l3"||token=="l3_ps4"))return c.swappedSticks?"ANALOG_L_DOWN":"ANALOG_R_DOWN";
  if((onFoot||c.route==InputRoute::Vehicle||c.route==InputRoute::Boat)&&left&&
     (token=="select_xb"||token=="touch_pad"||token=="touch_pad_ps4"))return c.swappedSticks?"rs_push":"ls_push";
@@ -217,7 +226,7 @@ inline bool remapControllerPrompt(std::string_view source,const ControllerPrompt
 }
 // Called from the same route decision as MotionMapper. No renderer/player
 // observation or locks inside the native Flash callback.
-WORD publishControllerPromptContext(InputRoute,const hands::Snapshot&,uint64_t now,bool ropeContact=false,bool ledgeAction=false,bool meleeHint=false,NativeObjectIdentity actor={},bool scriptedGameplay=false,bool swordDuel=false,bool swapHands=false);
+WORD publishControllerPromptContext(InputRoute,const hands::Snapshot&,uint64_t now,bool ropeContact=false,bool ledgeAction=false,bool meleeHint=false,NativeObjectIdentity actor={},bool scriptedGameplay=false,bool swordDuel=false,bool swapHands=false,bool holdGrip=false);
 const char* currentPhysicalMeleeHint(uint64_t now);
 uint64_t wheelPromptTick();
 bool legacyJournalTutorial(NativeObjectIdentity actor,NativeObjectIdentity camera,uint64_t session,uint64_t bindings);
