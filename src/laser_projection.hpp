@@ -186,7 +186,7 @@ float4 ps(V i):SV_Target {
   if(marking){
    constexpr unsigned pieces=12;auto from=grab.from;
    for(unsigned n=1;n<=pieces;++n){const auto to=thief::weaponGrabCurve(grab.from,grab.flashAt,grab.to,n/float(pieces));drawSegment({from,to},6);from=to;}
-   const float size=std::clamp(circlevr::length(grab.to-centre)*.022f,.03f,.09f);
+   const float size=std::clamp(circlevr::length(grab.to-centre)*.035f,.05f,.14f);
    draw({{h.orientation.x,h.orientation.y,h.orientation.z,h.orientation.w},grab.to},size,size,7);
   }
   if(laser&&!ray.pointOnly)if(auto beam=circlevr::menu::beamQuad(ray.from,ray.to,centre,.003f))draw(beam->pose,beam->width,beam->length,0);
