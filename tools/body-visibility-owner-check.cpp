@@ -37,7 +37,18 @@ int main(int argc,char** argv){
   const auto resume=102u; // Three bytes forward within the trampoline.
   auto writeView=[&]{put(slowFrame,0x38,view);put(arguments,0xa0,view);};
   run();assert(c.rip==resume); // Owned torso has no selected triangles.
-  c.rip=99;put(actor,0xbc,uint32_t(18));run();assert(c.rip==99);put(actor,0xbc,uint32_t(17));
+  // The simulation runs ahead: a live change must not expose the frame that
+  // is still being drawn, but a stale profile must meet every live check.
+  c.rip=99;put(actor,0xbc,uint32_t(18));run();assert(c.rip==resume);put(actor,0xbc,uint32_t(17));
+  c.rip=99;put(slot,0,uintptr_t(0));run();assert(c.rip==resume);put(slot,0,p->drawable);
+  c.rip=99;put(mesh,8,uintptr_t(0));run();assert(c.rip==resume);put(mesh,8,records);
+  c.rip=99;put(submesh,bodyLayout.owner,uintptr_t(0x99990000));run();assert(c.rip==99);put(submesh,bodyLayout.owner,ownerMesh);
+  // The previous profile covers a frame drawn after its replacement, then expires.
+  auto moved=std::make_shared<Profile>();moved->handle=state->handle;moved->generation=17;moved->mesh=state->mesh;
+  publish(moved);run();assert(c.rip==resume);c.rip=99;
+  retired.store(std::make_shared<const Retired>(Retired{state,GetTickCount64()-frameProfileMs}));run();assert(c.rip==99);
+  publish(state);publishedAt.store(0);
+  put(actor,0xbc,uint32_t(18));run();assert(c.rip==99);put(actor,0xbc,uint32_t(17));
   put(submesh,bodyLayout.owner,uintptr_t(0x99990000));run();assert(c.rip==99);put(submesh,bodyLayout.owner,ownerMesh);
   put(slot,0,uintptr_t(0));run();assert(c.rip==99);put(slot,0,p->drawable);
   put(mesh,8,uintptr_t(0));run();assert(c.rip==99);put(mesh,8,records);
