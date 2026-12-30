@@ -70,8 +70,7 @@ WORD publishControllerPromptContext(InputRoute route,const hands::Snapshot& samp
   else if(route==InputRoute::CinematicActions&&profiles[hand]==hands::Profile::Unknown)
    profiles[hand]=lastKnown[hand];
  }
- // Grip rope: the left grip throws, so keep the native LB symbol, not the trigger.
- ControllerPromptContext context{route,profiles,active,ropeContact||alphaSettings().gripRope,ledgeAction,meleeHint&&actor.valid()};
+ ControllerPromptContext context{route,profiles,active,ropeContact,ledgeAction,meleeHint&&actor.valid()};
  context.scriptedGameplay=scriptedGameplay;
  context.swordDuel=swordDuel;
  context.swappedSticks=swapHands&&alphaSettings().leftLayout!=AlphaSettings::LeftLayout::StandardSticks;
