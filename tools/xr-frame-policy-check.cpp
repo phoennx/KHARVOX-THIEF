@@ -1,4 +1,5 @@
 #include "xr_frame_policy.hpp"
+#include "hand_prediction_policy.hpp"
 #include "internal_graphics.hpp"
 #include <thread>
 #include "transport_hotkey.hpp"
@@ -278,5 +279,20 @@ int main(int argc,char** argv){try{
  require(fresh.fresh(4),"hidden frame must not consume pending real/FG serial");
  p=thief::xrFrameSubmissionPlan(true,true,fresh.fresh(4),1,3);
  require(p.endFrame&&p.layerCount==3,"fresh rendering resumes after visibility returns");
+ {
+  // The eyes advance one 11 ms refresh per frame. The hands of frame N must be posed for
+  // the eyes of frame N, whether the render thread already latched N-1 or only N-2.
+  thief::HandFrameClock clock;constexpr int64_t step=11,start=1000;
+  require(!clock.target(1),"no hand target before the first rendered frame");
+  for(uint64_t f=1;f<=100;++f){
+   clock.rendered(f,start+int64_t(f)*step);if(f<2)continue;
+   for(uint64_t ahead:{1u,2u})require(clock.target(f+ahead)==start+int64_t(f+ahead)*step,"hands follow the rendered eye time");
+  }
+  clock.rendered(101,start+102*step);
+  require(clock.target(102)==start+103*step,"one missed refresh moves the target once, without a longer step");
+  require(!clock.target(200)&&!clock.target(101),"unrelated frames have no target");
+  require(thief::handForecastPosition(1022,1000,11,4)==2&&thief::handForecastPosition(1077,1000,11,4)==3,"forecast position is bounded");
+  require(thief::handForecastPosition(0,1000,11,4)==0&&thief::handForecastPosition(990,1000,11,4)==0&&thief::handForecastPosition(9000,1000,11,4)==0,"unusable targets keep the located pose");
+ }
  puts("XR frame checks passed: reproduced old OFXR Begin failure; 9,600 balanced external frames, startup/gaps/retained imagery, cinema/projection and four runtime policies; 40,000 native paced frames, real/FG ordering and visibility recovery. No live OFXR/GPU/headset test.");return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAILED: %s\n",e.what());return 1;}}

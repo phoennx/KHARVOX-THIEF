@@ -5,6 +5,7 @@
 #include "transport_hotkey.hpp"
 #include "diagnostic_input.hpp"
 #include "controller_tracking.hpp"
+#include "hand_prediction.hpp"
 #include "first_person.hpp"
 #include "locomotion/cinema_policy.hpp"
 #include "contracts.hpp"
@@ -330,7 +331,7 @@ void Transport::run() {
    if(hosted&&thief::alphaFlag("THIEF_CINEMA_NATIVE_XBOX",false))thief::enableCinemaXbox();
    if(frameController)thief::attachCinemaGamepad(xr.get,instance,session);
   }
-  if(!thief::cinemaGame()&&handsFlag[0]==L'1'){handsAttached=thief::hands::attach(xr.get,instance,session,local,touchPlus,touchPro);logf("THIEF controller tracking attached=%d alphaInput=%d",handsAttached,thief::alphaEnabled());}
+  if(!thief::cinemaGame()&&handsFlag[0]==L'1'){handsAttached=thief::hands::attach(thief::handForecastLoader(xr.get),instance,session,local,touchPlus,touchPro);logf("THIEF controller tracking attached=%d alphaInput=%d",handsAttached,thief::alphaEnabled());}
   uint32_t count{};xrcheck(xr.xrEnumerateSwapchainFormats(session,0,&count,nullptr),"format count");std::vector<int64_t> formats(count);xrcheck(xr.xrEnumerateSwapchainFormats(session,count,&count,formats.data()),"formats");
   for(auto f:formats)logf("XR supported format=%lld",f);
   const auto colorPlan=thief::xrSdrColorPlan(format,formats);
@@ -476,7 +477,8 @@ void Transport::run() {
    if(handsAttached)thief::hands::sync(poseTime,focused,(renderHead.locationFlags&validMask)==validMask?&renderHead.pose:nullptr);
    if(hosted)thief::updateHostedCinemaPad(thief::roomClient::tracking,focused);
    if(thief::cinemaGame())thief::syncCinemaGamepad(focused);
-   thief::updateVrPresence(focused,visible&&fs.shouldRender,(renderHead.locationFlags&validMask)==validMask,renderHead.pose,circle::motor::hands::latest());
+   thief::updateVrPresence(focused,visible&&fs.shouldRender,(renderHead.locationFlags&validMask)==validMask,renderHead.pose,circle::motor::hands::latest(),
+    handsAttached?thief::locateHandForecast(local,poseTime,pacingPeriod):thief::HandForecast{});
    // OpenXR VISIBLE permits rendering without input focus (e.g. SteamVR's
    // dashboard). Keep the view alive; controller actions above still use focused.
    const bool trackingActive=visible;
@@ -486,7 +488,7 @@ void Transport::run() {
    auto located=xr.xrLocateViews(session,&locate,&viewState,2,&eyeCount,eyeViews);
    constexpr auto eyeMask=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
    // The rig keeps this frame's display time: it orders pairs, not poses.
-   thief::updateStereoRig(eyeViews,renderHead.pose,fs.predictedDisplayTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
+   thief::updateStereoRig(eyeViews,renderHead.pose,fs.predictedDisplayTime,poseTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
    thief::stereoProducerTick(nativeRealPacing&&trackingActive&&fs.shouldRender,double(pacingPeriod)/1e6);
    // XR calls remain on their owner thread. Re-locate while waiting rather
    // than freezing the producer's tracking for the whole image wait. Action
@@ -499,7 +501,7 @@ void Transport::run() {
     const bool valid=XR_SUCCEEDED(hr)&&XR_SUCCEEDED(vr)&&count==2&&trackingActive&&fs.shouldRender&&
      (h.locationFlags&validMask)==validMask&&(vs.viewStateFlags&eyeMask)==eyeMask;
     updateCameraTracking(h.pose,valid);
-    thief::updateStereoRig(eyes,h.pose,fs.predictedDisplayTime,valid,cinemaWidth);
+    thief::updateStereoRig(eyes,h.pose,fs.predictedDisplayTime,poseTime,valid,cinemaWidth);
     if(valid){if(!leadPose)head=h;viewState=vs;eyeCount=count;located=vr;eyeViews[0]=eyes[0];eyeViews[1]=eyes[1];}
    };
    bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;if(f9&&!f9Down)thief::recenterFirstPerson();f9Down=f9;

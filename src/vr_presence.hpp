@@ -1,6 +1,7 @@
 #pragma once
 #include <Windows.h>
 #include "input/controller_tracking.hpp"
+#include "hand_prediction.hpp"
 #include <Xinput.h>
 #include <atomic>
 namespace thief {
@@ -11,7 +12,7 @@ inline bool retainVrPresentation(){return presenceState::active.load()&&presence
 inline bool vrInputSuspended(){return presenceState::active.load()&&presenceState::blocked.load();}
 void beginVrPresence();
 void endVrPresence();
-void updateVrPresence(bool focused,bool visible,bool headValid,const XrPosef&,const circle::motor::hands::Snapshot&);
+void updateVrPresence(bool focused,bool visible,bool headValid,const XrPosef&,const circle::motor::hands::Snapshot&,const HandForecast& ={});
 void applyVrPresenceInput(XINPUT_GAMEPAD&);
 circle::motor::hands::Snapshot visualControllerSnapshot();
 }

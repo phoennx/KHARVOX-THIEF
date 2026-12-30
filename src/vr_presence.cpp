@@ -8,6 +8,7 @@
 namespace thief {namespace {
 std::mutex mutex;VrPresencePolicy policy;
 circle::motor::hands::Snapshot visual;
+HandForecast forecast;std::array<bool,2> live{};
 circlevr::Pose headPose;
 std::array<circlevr::Pose,2> relativeGrip{},relativeAim{};
 bool handKnown[2]{};
@@ -21,7 +22,7 @@ void beginVrPresence(){
  presenceState::headKnown=false;presenceState::blocked=true;presenceState::active=true;
 }
 void endVrPresence(){std::lock_guard lock(mutex);presenceState::active=false;presenceState::headKnown=false;presenceState::blocked=false;policy={};visual={};}
-void updateVrPresence(bool focused,bool visible,bool headValid,const XrPosef& head,const circle::motor::hands::Snapshot& raw){
+void updateVrPresence(bool focused,bool visible,bool headValid,const XrPosef& head,const circle::motor::hands::Snapshot& raw,const HandForecast& handForecast){
  if(!presenceState::active)return;
  std::lock_guard lock(mutex);const auto now=GetTickCount64();
  if(headValid){headPose=pose(head);presenceState::headKnown=true;}
@@ -31,8 +32,10 @@ void updateVrPresence(bool focused,bool visible,bool headValid,const XrPosef& he
  if(raw.session&&visual.session&&raw.session!=visual.session){visual={};handKnown[0]=handKnown[1]=false;}
  visual.session=raw.session?raw.session:visual.session;visual.bindingsEpoch=raw.bindingsEpoch?raw.bindingsEpoch:visual.bindingsEpoch;
  visual.sequence=raw.sequence;visual.time=raw.time;visual.head=xrPose(headPose);visual.headTracked=presenceState::headKnown;
+ forecast=handForecast;
  for(unsigned h=0;h<2;++h){
-  if(headValid&&raw.focused&&raw.hands[h].tracked){
+  live[h]=headValid&&raw.focused&&raw.hands[h].tracked;
+  if(live[h]){
    visual.hands[h]=raw.hands[h];relativeGrip[h]=circlevr::compose(circlevr::inverse(headPose),pose(raw.hands[h].grip));
    relativeAim[h]=raw.hands[h].aimTracked?circlevr::compose(circlevr::inverse(headPose),pose(raw.hands[h].aim)):relativeGrip[h];handKnown[h]=true;
   }else if(!handKnown[h]){
@@ -56,7 +59,7 @@ void applyVrPresenceInput(XINPUT_GAMEPAD& pad){
 }
 circle::motor::hands::Snapshot visualControllerSnapshot(){
  if(!presenceState::active)return circle::motor::hands::latest();
- std::lock_guard lock(mutex);auto out=visual;out.tick=GetTickCount64();out.focused=presenceState::headKnown;return out;
+ std::lock_guard lock(mutex);auto out=visual;predictHands(out,forecast,live);out.tick=GetTickCount64();out.focused=presenceState::headKnown;return out;
 }
 namespace hands {
 Snapshot latest(){auto raw=circle::motor::hands::latest();if(vrInputSuspended()){raw.focused=false;raw.hands={};raw.headTracked=false;}return raw;}

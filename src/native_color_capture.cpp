@@ -878,28 +878,38 @@ void installNativeColorCapture(){
 }
 namespace {
 // Only the last eye of a verified, asynchronously retired pair may still run on
-// the GPU; every capture is submitted. Caller holds State::mutex.
+// the GPU; every capture is submitted. The next pair reuses the first eye's
+// fence lanes before retiring this one, and a lane still pending there stops
+// stereo, so the graded copy counts too: its list can be submitted after the
+// eye's complete signal. Caller holds State::mutex.
 bool parkable(const State& s){
  if(s.parked.finished||!s.stream||!s.finished||!s.verified||s.published||!s.retirePending)return false;
- unsigned running{};
- for(const auto& c:s.samples)if(c.recorded){
-  if(!c.submitted||!c.fence)return false;
-  running+=!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete);
+ for(unsigned i=0;i<2;++i){
+  const auto& c=s.samples[i];const auto& g=s.graded[i];
+  if((c.recorded&&(!c.submitted||!c.fence))||(g.recorded&&(!g.submitted||!g.fence)))return false;
+  if(i==s.eye)continue; // The last recorded eye.
+  if((c.recorded&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete))||
+     (g.recorded&&!thief::captureFenceReached(g.fence->GetCompletedValue(),g.fenceValues.ready)))return false;
  }
- for(const auto& c:s.graded)if(c.recorded&&(!c.submitted||!c.fence))return false;
- return running<=1;
+ return true;
 }
 }
 bool retireParkedNativeStereoPair(){
- ComPtr<ID3D12Fence> fences[2];uint64_t targets[2]{},timingFrame{};unsigned timingEye{};
+ ComPtr<ID3D12Fence> fences[4];uint64_t targets[4]{},timingFrame{};unsigned timingEye{};
  {
   auto& s=state();std::lock_guard lock(s.mutex);if(!s.parked.finished)return true;
-  for(unsigned i=0;i<2;++i)if(s.parked.samples[i].recorded){fences[i]=s.parked.samples[i].fence;targets[i]=s.parked.samples[i].fenceValues.complete;}
+  for(unsigned i=0;i<2;++i){
+   if(s.parked.samples[i].recorded){fences[i]=s.parked.samples[i].fence;targets[i]=s.parked.samples[i].fenceValues.complete;}
+   if(s.parked.graded[i].recorded){fences[2+i]=s.parked.graded[i].fence;targets[2+i]=s.parked.graded[i].fenceValues.ready;}
+  }
   if(s.timingFrame==s.parked.frame){timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;}
  }
- for(unsigned i=0;i<2;++i){
+ // Same bound as every other full eye retirement: a GPU hitch (streaming, shader
+ // or FrameGen creation) often exceeds 50 ms and must not stop stereo.
+ const uint64_t waitLimit=gpuDiagnosticCapturing()?10000:250;
+ for(unsigned i=0;i<4;++i){
   DWORD waited{};
-  if(fences[i]&&!waitNativeCompletion(fences[i].Get(),targets[i],50,waited)){logf("stereo pacing: parked pair GPU wait failed target=%llu wait=%lu; resources retained",targets[i],waited);return false;}
+  if(fences[i]&&!waitNativeCompletion(fences[i].Get(),targets[i],waitLimit,waited)){logf("stereo pacing: parked pair GPU wait failed target=%llu wait=%lu; resources retained",targets[i],waited);return false;}
  }
  if(timingFrame)collectNativeGpuTiming(timingFrame,timingEye);
  pollNativeColorCapture();
@@ -916,7 +926,7 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
  pollNativeColorCapture();
  // A pair parked by an attempt that stopped before its second eye retires first.
  if(!retireParkedNativeStereoPair())return false;
- struct PendingFence {ComPtr<ID3D12Fence> fence;uint64_t value{};} pending[2];unsigned waits{};
+ struct PendingFence {ComPtr<ID3D12Fence> fence;uint64_t value{};} pending[4];unsigned waits{};
  uint64_t timingFrame{};unsigned timingEye{};
  {
   auto& s=state();std::lock_guard lock(s.mutex);
@@ -944,6 +954,7 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
     if(value==UINT64_MAX)return false;
     if(!thief::captureFenceReached(value,c.fenceValues.complete)){pending[waits]={c.fence,c.fenceValues.complete};++waits;}
    }
+   for(auto& c:s.graded)if(c.recorded&&c.submitted&&c.fence&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready)){pending[waits]={c.fence,c.fenceValues.ready};++waits;}
    timingFrame=s.timingFrame;timingEye=s.timingEye;s.timingFrame=0;
   }
  }
@@ -1167,6 +1178,7 @@ bool nativeStereoRecoveryReady(){
  for(const auto& c:s.graded)if(!thief::captureRecoveryReady(c.recorded,c.submitted&&c.fence,false,c.completion,c.fence?c.fence->GetCompletedValue():0,c.fenceValues))return false;
  if(s.deferredFence&&!thief::captureFenceReached(s.deferredFence->GetCompletedValue(),s.deferredValue))return false;
  for(const auto& c:s.parked.samples)if(c.recorded&&c.fence&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.complete))return false;
+ for(const auto& c:s.parked.graded)if(c.recorded&&c.fence&&!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready))return false;
  return true;
 }
 void setNativeBaselineCapture(bool enabled){

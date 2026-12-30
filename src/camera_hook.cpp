@@ -14,6 +14,7 @@
 #include "direct_walk.hpp"
 #include "arm_ik.hpp"
 #include "stall_probe.hpp"
+#include "hand_prediction.hpp"
 #include <safetyhook.hpp>
 #include <mutex>
 #include <atomic>
@@ -33,7 +34,7 @@ struct LegacyViewSample {
 LegacyViewSample legacySample;
 namespace locomotion=circle::motor::locomotion;
 safetyhook::MidHook* hook{}; // Owned for process lifetime; no unsafe unload while game threads run.
-struct AppliedTracking {XrPosef pose{};uint64_t at{};uintptr_t owner{};uint32_t generation{};bool valid{};std::optional<circlevr::Vec3> groundOrigin;};
+struct AppliedTracking {XrPosef pose{};uint64_t at{};uintptr_t owner{};uint32_t generation{};bool valid{};std::optional<circlevr::Vec3> groundOrigin;uint64_t handFrame{};};
 AppliedTracking appliedTracking;
 struct PreparedTracking {AppliedTracking tracking;uintptr_t params{},camera{};uint64_t frame{};};
 std::array<PreparedTracking,16> preparedTracking{};unsigned preparedIndex{};
@@ -96,7 +97,7 @@ void commitCamera(safetyhook::Context& ctx){
    memcpy(portraitPose.data(),values,sizeof(values));
   }
   memcpy(copy.data(),values,sizeof(values));ctx.rdx=(uintptr_t)copy.data();
-  {std::lock_guard lock(trackingMutex);appliedTracking={{{head.orientation.x,head.orientation.y,head.orientation.z,head.orientation.w},{head.position.x,head.position.y,head.position.z}},GetTickCount64(),scene.manager,scene.generation,true,groundOrigin};}
+  {std::lock_guard lock(trackingMutex);appliedTracking={{{head.orientation.x,head.orientation.y,head.orientation.z,head.orientation.w},{head.position.x,head.position.y,head.position.z}},GetTickCount64(),scene.manager,scene.generation,true,groundOrigin,thief::closeHandFrame()};}
   return;
  }
  if(thief::lostLegacy()&&(scene.kind!=thief::NativeScene::GameplayCandidate||!armed||!nativeStereoRequested()||!thief::alphaSettings().firstPerson)){
@@ -216,12 +217,13 @@ void latchPreparedCameraTracking(uintptr_t params,uintptr_t camera){
  if(!appliedTracking.valid||appliedTracking.owner!=scene.manager||appliedTracking.generation!=scene.generation||GetTickCount64()-appliedTracking.at>150)return;
  preparedTracking[preparedIndex++%preparedTracking.size()]={appliedTracking,params,camera,frame};
 }
-bool preparedCameraTracking(uintptr_t params,uint64_t frame,uintptr_t camera,const XrVector3f& latestHead,XrPosef& pose){
+bool preparedCameraTracking(uintptr_t params,uint64_t frame,uintptr_t camera,const XrVector3f& latestHead,XrTime poseTime,XrPosef& pose){
  std::lock_guard lock(trackingMutex);
  if(!armed||!trackingValid)return false;
  for(unsigned i=0;i<preparedTracking.size();++i){const auto& p=preparedTracking[(preparedIndex-1-i)%preparedTracking.size()];
   if(p.tracking.valid&&p.params==params&&p.frame==frame&&p.camera==camera&&GetTickCount64()-p.tracking.at<150){
    pose=p.tracking.pose;
+   if(p.tracking.handFrame)thief::handFrameRendered(p.tracking.handFrame,poseTime);
    if(p.tracking.groundOrigin){
     const auto origin=*p.tracking.groundOrigin;
     const auto bounded=thief::lateGroundEyeReference({pose.position.x,pose.position.y,pose.position.z},
