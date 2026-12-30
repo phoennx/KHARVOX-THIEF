@@ -37,6 +37,7 @@ void requestDeathDump(EXCEPTION_POINTERS* info){
  WaitForSingleObject(doneEvent,15000);
 }
 LONG CALLBACK observe(EXCEPTION_POINTERS* info){
+ if(guardedNativeRead)return EXCEPTION_CONTINUE_SEARCH;
  requestDeathDump(info);
  auto code=info->ExceptionRecord->ExceptionCode;
  const bool alwaysRecord=code==EXCEPTION_BREAKPOINT||code==EXCEPTION_INT_DIVIDE_BY_ZERO;

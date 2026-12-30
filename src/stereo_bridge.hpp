@@ -72,7 +72,8 @@ struct StereoEye {
 };
 struct StereoPair { std::array<StereoEye,2> eyes; uint64_t serial{}, createdAt{}; bool generated{};uint64_t sourceSerial{}; };
 bool publishStereoEye(StereoEye eye);
-std::shared_ptr<const StereoPair> completedStereoPair();
+// renderedBefore: only a pair whose rig display time is earlier (0 = latest pair).
+std::shared_ptr<const StereoPair> completedStereoPair(XrTime renderedBefore=0);
 uint64_t stereoPairsProduced();
 void clearStereoBridge();
 }
