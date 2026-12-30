@@ -146,20 +146,35 @@ bool upload(Part& p,ID3D12GraphicsCommandList* list){
  p.view={buffer->GetGPUVirtualAddress(),UINT(bytes),DXGI_FORMAT_R16_UINT};p.buffer=buffer;p.device=device;resources.push_back(buffer);resourceBytes+=bytes;
  return true;
 }
+// The render thread draws a frame older than the live state. A profile stays
+// good for that frame even while the native heap moves the player or its mesh.
+constexpr uint64_t frameProfileMs=100;
+struct Retired{std::shared_ptr<const Profile> profile;uint64_t tick{};};
+std::atomic<std::shared_ptr<const Retired>> retired;
+std::atomic<uint64_t> publishedAt{};
 void drawOwned(safetyhook::Context& c,uintptr_t submesh,uintptr_t originalView,const char* path){
  if(c.r8==1&&!c.r9&&suppressReloadPartDraw(submesh,c.rdx)){c.rip+=3;return;}
  if(!mayOwn(submesh))return;
- const auto state=profile.load(std::memory_order_acquire);if(!state)return;
- const auto found=state->parts.find(submesh);if(found==state->parts.end())return;
+ auto state=profile.load(std::memory_order_acquire);if(!state)return;
+ const auto now=GetTickCount64();
+ bool recent=now-publishedAt.load(std::memory_order_relaxed)<frameProfileMs;
+ auto found=state->parts.find(submesh);
+ if(found==state->parts.end()){
+  const auto old=retired.load(std::memory_order_acquire);
+  if(!old||now-old->tick>=frameProfileMs||old->profile->handle!=state->handle||old->profile->generation!=state->generation)return;
+  state=old->profile;recent=true;found=state->parts.find(submesh);if(found==state->parts.end())return;
+ }
  auto& part=*found->second;
  const bool handsOnly=alphaSettings().bodyVisibility==BodyVisibility::HandsOnly;
  if(!handsOnly&&(!part.supported||part.indices.size()==part.originalCount))return;
- const auto player=resolveNativeIdentity({state->handle,state->generation},[](uintptr_t p,auto& v){return readField(p,v);});
  uintptr_t mesh{},owner{},descriptor{},records{},drawable{},instance{};uint32_t nativeCount{},baseVertex{},startInstance{};
- if(!player||!readField(player+0x198,mesh)||mesh!=state->mesh||
-    !readField(mesh+8,records)||records!=part.records||!readField(part.slot,drawable)||drawable!=part.drawable||
-    !readField(drawable+0x1d0,instance)||instance!=part.mesh||
-    !readField(submesh+bodyLayout.owner,owner)||owner!=part.mesh||c.r8!=1)return;
+ if(!recent){
+  const auto player=resolveNativeIdentity({state->handle,state->generation},[](uintptr_t p,auto& v){return readField(p,v);});
+  if(!player||!readField(player+0x198,mesh)||mesh!=state->mesh||
+     !readField(mesh+8,records)||records!=part.records||!readField(part.slot,drawable)||drawable!=part.drawable||
+     !readField(drawable+0x1d0,instance)||instance!=part.mesh)return;
+ }
+ if(!readField(submesh+bodyLayout.owner,owner)||owner!=part.mesh||c.r8!=1)return;
  // After proving live single-player ownership, an unverified draw must not
  // expose the original outfit while a material, LOD or GPU buffer is loading.
  auto unverified=[&]{if(handsOnly)c.rip+=3;};
@@ -210,8 +225,13 @@ void clearBodyVisibility(){profile.store({},std::memory_order_release);}
 // Callers hold preparationMutex.
 void publish(const std::shared_ptr<const Profile>& next){
  std::array<uint64_t,64> bits{};
- for(const auto& entry:next->parts){const auto b=ownedBit(entry.first);bits[b>>6]|=1ull<<(b&63);}
+ auto mark=[&](const Profile& p){for(const auto& entry:p.parts){const auto b=ownedBit(entry.first);bits[b>>6]|=1ull<<(b&63);}};
+ const auto now=GetTickCount64();
+ if(const auto current=profile.load();current&&current!=next)retired.store(std::make_shared<const Retired>(Retired{current,now}),std::memory_order_release);
+ mark(*next);
+ if(const auto old=retired.load();old){if(now-old->tick<frameProfileMs)mark(*old->profile);else retired.store({});}
  for(unsigned i=0;i<bits.size();++i)ownedBits[i].fetch_or(bits[i]);
+ publishedAt.store(now,std::memory_order_relaxed);
  profile.store(next,std::memory_order_release);
  for(unsigned i=0;i<bits.size();++i)ownedBits[i].fetch_and(bits[i]);
 }
@@ -275,7 +295,7 @@ void prepareBodyVisibility(uintptr_t player,uintptr_t handle,uint32_t generation
  for(auto drawable:incomplete)next->handDrawables.erase(drawable);
  // Revalidate current owner after the bounded asset reads.
  uintptr_t current{},currentMesh{};uint32_t gen{};
- if(!readField(handle+8,current)||!current||!readField(current+0xbc,gen)||gen!=generation||!readField(current+0x198,currentMesh)||currentMesh!=mesh){clearBodyVisibility();return;}
+ if(!readField(handle+8,current)||!current||!readField(current+0xbc,gen)||gen!=generation||!readField(current+0x198,currentMesh)||currentMesh!=mesh){preserveOrClear();return;}
  prepared=next;publish(next);
  logf("ALPHA body visibility prepared mode=%u parts=%u supported=%u indices=%u/%u handle=%p generation=%u; current playable rig",unsigned(alphaSettings().bodyVisibility),unsigned(parts.size()),supported,kept,total,(void*)handle,generation);
 }
