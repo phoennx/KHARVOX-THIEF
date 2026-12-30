@@ -52,7 +52,7 @@ struct StereoEye {
  uint64_t readyValue{}, renderFrame{}, historyIdentity{};
  DXGI_COLOR_SPACE_TYPE colorSpace{DXGI_COLOR_SPACE_CUSTOM};
  StereoRig rig;
- LaserSightRay laser,worldLaser,shotVisual;
+ LaserSightRay laser,worldLaser,shotVisual,grabMarker;
  NpcLasers npcLasers;
  uint64_t weaponRecenter{};
  ManualReloadVisual ammo;

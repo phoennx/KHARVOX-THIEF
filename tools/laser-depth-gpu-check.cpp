@@ -41,7 +41,7 @@ int main(){try{
  unsigned baseline[2][2]{};
  // Clear/occluded/partly covered, both eyes, forward/reversed depth, cropped
  // view over a larger native raster and the sRGB FrameGen input target.
- for(unsigned test=0;test<110;++test){
+ for(unsigned test=0;test<114;++test){
   if(test){ok(allocator->Reset());ok(list->Reset(allocator.Get(),nullptr));}
   const bool shot=test>=72;
   const bool moving=test>=80;
@@ -49,6 +49,7 @@ int main(){try{
   unsigned pattern=npc?(test>=97?test-97:test<=89?test-85:0):moving?0:shot?test%4:test%6;
   if(test==102)pattern=0;
   if(test>=105)pattern=test==109?0:test-105;
+  if(test>=110)pattern=test-110; // weapon grab marker: clear, walls, one eye
   bool reversed=(test/6)%2;unsigned format=(test/12)%2;unsigned count[2]{};
   for(unsigned i=0;i<2;++i){auto& eye=eyes[i];eye.rig.cinema=!shot&&test>=24;eye.laser.pointOnly=!shot&&test>=48;eye.laser.hit=!(eye.laser.pointOnly&&pattern==0);
    const bool cropped=pattern==5;eye.rig.views[i].fov={cropped?-.6f:-.785398f,cropped?.6f:.785398f,cropped?.6f:.785398f,cropped?-.6f:-.785398f};
@@ -69,7 +70,10 @@ int main(){try{
    if(previous)check(previous->depth.Get()!=eye.frameGeneration->depth.Get(),"in-flight guide lease not reused");
    auto rtv=heap->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=i*step;const float black[4]{};list->ClearRenderTargetView(rtv,black,0,nullptr);
    eye.laser.sampledAt=GetTickCount64();
-   if(npc){
+   if(test>=110){
+    eye.laser={};eye.shotVisual={};eye.npcLasers={};auto& grab=eye.grabMarker;
+    grab.valid=grab.flashAttached=true;grab.sampledAt=GetTickCount64();grab.from={.12f,-.2f,-.5f};grab.flashAt={.1f,.1f,-1.2f};grab.to={-.1f,-.2f,-2.f};
+   }else if(npc){
     eye.laser={};eye.shotVisual={};eye.npcLasers={};
     eye.npcLasers.beams[0]={{2.f,.6f,-6.f},{-.16f,-.04f,-.6f},GetTickCount64()};
     eye.npcLasers.count=1;
@@ -107,7 +111,7 @@ int main(){try{
     }
    }
    const bool pastContact=test>=76&&test<80;
-   const unsigned expected=npc?(test==91||test==93||test==94||test==96?0:test==92?2:1):test>=105?1:test>=103?2:test==82||pastContact?0:test>=80||eye.laser.pointOnly?1:2;
+   const unsigned expected=test>=110?13:npc?(test==91||test==93||test==94||test==96?0:test==92?2:1):test>=105?1:test>=103?2:test==82||pastContact?0:test>=80||eye.laser.pointOnly?1:2;
    check(renderer[format].record(device.Get(),list.Get(),targets[i].Get(),format?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM,size,size,eye,i)==expected,"expected visible primitives recorded");
    transition(targets[i].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);D3D12_TEXTURE_COPY_LOCATION rb{readbacks[i].Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT},image{targets[i].Get(),D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};rb.PlacedFootprint.Footprint={DXGI_FORMAT_R8G8B8A8_UNORM,size,size,1,size*4};list->CopyTextureRegion(&rb,0,0,0,&image,nullptr);transition(targets[i].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
   }
@@ -135,5 +139,5 @@ int main(){try{
   printf("case %u reversed=%u sRGB=%u pattern=%u pixels=%u/%u\n",test,reversed,format,pattern,count[0],count[1]);
  }
  if(info)for(UINT64 i=0;i<info->GetNumStoredMessages();++i){SIZE_T size{};info->GetMessage(i,nullptr,&size);std::vector<unsigned char> data(size);auto* message=reinterpret_cast<D3D12_MESSAGE*>(data.data());info->GetMessage(i,message,&size);if(message->Severity<=D3D12_MESSAGE_SEVERITY_ERROR){fprintf(stderr,"D3D12: %s\n",message->pDescription);throw std::runtime_error("debug layer error");}}
- CloseHandle(event);puts("Laser and shot effect GPU: 110 stereo cases including moving convoy, outgoing tracers and per-eye occlusion passed.");return 0;
+ CloseHandle(event);puts("Laser and shot effect GPU: 114 stereo cases including moving convoy, outgoing tracers, weapon grab marker and per-eye occlusion passed.");return 0;
  }catch(const std::exception& e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

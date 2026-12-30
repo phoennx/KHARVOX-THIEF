@@ -19,6 +19,7 @@
 #include "lighting_surface_audit.hpp"
 #include "window_light_audit.hpp"
 #include "stereo_seq/stereo_taa.hpp"
+#include "weapon_grab.hpp"
 #include <safetyhook.hpp>
 #include <wrl/client.h>
 #include <array>
@@ -78,7 +79,7 @@ struct SsrEye {
 };
 // Everything a recorded pair needs until its publication.
 struct PairCapture {std::array<Capture,2> samples,graded;bool stream{},verified{},finished{},published{};thief::StereoRig pairRig;std::array<thief::LaserSightRay,2> laser,shot;std::array<thief::ManualReloadVisual,2> ammo;uint64_t frame{};
- thief::NpcLasers npcLasers;
+ thief::NpcLasers npcLasers;thief::LaserSightRay grabMarker;
  bool retirePending{}; // Only then may the XR thread publish the pair.
 };
 struct State : PairCapture {std::mutex mutex;std::array<Capture,6> snapshots;uint64_t snapshotFrame{};unsigned used{},eye{};bool baseline{},active{},previousViewValid{};uintptr_t params{},camera{};uint64_t rig{};
@@ -632,7 +633,7 @@ void captureSpatialFrameGeneration(uintptr_t params,uintptr_t list,uintptr_t wra
  auto& s=state();std::lock_guard lock(s.mutex);
  if(!s.active||s.eye>1||params!=s.params)return;
  const bool framegen=thief::frameGenerationCaptureEnabled();
- if(!framegen&&!s.ammo[s.eye].valid&&!s.ammo[s.eye].scopeValid&&!s.laser[s.eye].valid&&!s.shot[s.eye].valid&&!s.npcLasers.count)return;
+ if(!framegen&&!s.ammo[s.eye].valid&&!s.ammo[s.eye].scopeValid&&!s.laser[s.eye].valid&&!s.shot[s.eye].valid&&!s.npcLasers.count&&!s.grabMarker.valid)return;
  auto& c=s.samples[s.eye];
  if(!c.recorded||c.dlss||c.fsr||c.frameGeneration||c.list.Get()!=reinterpret_cast<ID3D12GraphicsCommandList*>(list))return;
  // DoTemporalAACompute: +c8 is the actual main depth selected via
@@ -691,7 +692,7 @@ bool captureNativeUpscaledColor(uintptr_t params,ID3D12GraphicsCommandList* list
  if(!s.active||s.frame!=sample.frame||s.params!=params||s.eye!=sample.eye||!c.recorded||c.source.Get()!=output||c.list.Get()!=list)return false;
  c.historyIdentity=history;c.historyReset=reset;c.dlss=!fsr;c.fsr=fsr;c.inputWidth=inputWidth;c.inputHeight=inputHeight;
  const bool framegen=thief::frameGenerationCaptureEnabled();
- if(framegen||s.ammo[sample.eye].valid||s.ammo[sample.eye].scopeValid||s.laser[sample.eye].valid||s.shot[sample.eye].valid||s.npcLasers.count)c.frameGeneration=thief::captureFrameGenerationInput(list,depth,motion,c.camera,inputWidth,inputHeight,jitterX,jitterY,mvX,mvY,flags,
+ if(framegen||s.ammo[sample.eye].valid||s.ammo[sample.eye].scopeValid||s.laser[sample.eye].valid||s.shot[sample.eye].valid||s.npcLasers.count||s.grabMarker.valid)c.frameGeneration=thief::captureFrameGenerationInput(list,depth,motion,c.camera,inputWidth,inputHeight,jitterX,jitterY,mvX,mvY,flags,
   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,!framegen);
  return true;
@@ -982,6 +983,7 @@ bool beginNativeStereoFrame(thief::StereoRig& rig){
   for(auto& c:s.graded)if(c.recorded&&(!c.reported||!c.submitted||!thief::captureFenceReached(c.fence->GetCompletedValue(),c.fenceValues.ready)))return false;
  }
  s.npcLasers=thief::lostLegacy()&&!rig.cinema?thief::nativeNpcLasers():thief::NpcLasers{};
+ s.grabMarker=rig.cinema?thief::LaserSightRay{}:thief::weaponGrabMarker();
  s.samples={};s.graded={};s.used=0;s.stream=true;s.verified=false;s.finished=false;s.published=false;s.retirePending=false;s.pairRig=rig;s.nativeHandFocus=nativeHandFocus;s.laser={};s.shot={};s.ammo={};return true;
 }
 void finishNativeStereoFrame(bool verified){auto& s=state();std::lock_guard lock(s.mutex);s.verified=verified;s.finished=true;for(auto& c:s.snapshots)if(c.frame==s.frame)c.verified=verified;
@@ -1244,6 +1246,7 @@ void publishPair(State& s,PairCapture& p){
     convertPose(eye.ammo.pose);convertPose(eye.ammo.scopePose);
    }
    eye.color=output.color;eye.storage=output.storage;eye.fence=output.fence;eye.readyValue=output.fenceValues.ready;eye.renderFrame=c.frame;eye.rig=p.pairRig;eye.eye=i;eye.laser=laser;
+   eye.grabMarker=thief::laserSightToLocal(p.grabMarker,laserView.m.data(),{{lp.orientation.x,lp.orientation.y,lp.orientation.z,lp.orientation.w},{lp.position.x,lp.position.y,lp.position.z}},thief::alphaSettings().scale);
    if(thief::lostLegacy()&&!p.pairRig.cinema){
     eye.worldLaser=p.laser[i];eye.weaponRecenter=thief::firstPersonRecenterSerial();
     for(unsigned n=0;n<p.npcLasers.count;++n){

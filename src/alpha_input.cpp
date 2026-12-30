@@ -313,6 +313,7 @@ void grabWeapon(WeaponGrabPress& press,const NativePlayerSample& player,const ha
  eligible=eligible&&alphaSettings().distanceGrab&&shoulderGrabContext(player.state)&&!controllerWeaponStartup(player).equipped()&&
   sample.focused&&sample.hands[1].tracked&&sample.tick&&now>=sample.tick&&now-sample.tick<=100;
  const auto grab=press.update(eligible,down,eligible&&weaponGrabTarget(player));
+ weaponGrabReady(eligible&&!down);
  if(grab.pressed)requestWeaponGrab(player,sample);
  if(!grab.consumed)return;
  mapper.consumeGripInteraction();if(!mapped.contextInteract)pad.wButtons&=~XINPUT_GAMEPAD_Y;

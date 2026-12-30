@@ -1,9 +1,15 @@
 #pragma once
 #include "gameplay_observer.hpp"
 #include "controller_tracking.hpp"
+#include "laser_sight.hpp"
 namespace thief {
 // Weapon under the empty weapon hand right now, published by the simulation.
 bool weaponGrabTarget(const NativePlayerSample&);
+// Input reports whether a squeeze would take that weapon now.
+void weaponGrabReady(bool);
+// Marker for the selected weapon, in native world units: from the hand to the
+// weapon, with the curve's control point in flashAt. Invalid when nothing shows.
+LaserSightRay weaponGrabMarker();
 void requestWeaponGrab(const NativePlayerSample&,const hands::Snapshot&);
 // Simulation thread, from the owned weapon controller's native update.
 void processWeaponGrab(const NativePlayerSample&);

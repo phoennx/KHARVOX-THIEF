@@ -11,8 +11,8 @@ namespace thief {
 // poses face +Z.
 struct WeaponGrabView {circlevr::Pose eye,hand;float scale{1};};
 constexpr float weaponGrabReachMetres=4.f,weaponGrabTouchMetres=.35f;
-// Lower is better, negative is out of reach. A weapon counts when the hand
-// covers it as seen from the eyes, or when the controller points at it.
+// Lower is better, negative is out of reach. The controller's direction decides;
+// a weapon the hand only covers, as seen from the eyes, counts when none is pointed at.
 inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool current){
  using namespace circlevr;
  const auto toWeapon=weapon-v.hand.position,fromEye=weapon-v.eye.position,eyeToHand=v.hand.position-v.eye.position;
@@ -27,8 +27,8 @@ inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool 
  const float pointed=degrees(rotate(v.hand.orientation,{0,0,1}),normalize(toWeapon));
  // The held target keeps a wider cone, so a trembling hand does not lose it.
  const float slack=current?1.4f:1.f;
- if(!(covered<=9*slack||pointed<=15*slack))return -1;
- return std::min(covered/9,pointed/15)/slack+distance*.1f;
+ if(pointed<=15*slack)return pointed/(15*slack)+distance*.02f;
+ return covered<=9*slack?2+covered/(9*slack)+distance*.02f:-1;
 }
 inline float weaponGrabFlightSeconds(float metres){return std::clamp(.08f+.04f*metres,.08f,.22f);}
 // Accelerates toward the hand, wherever the hand is now, and turns into it.
@@ -38,6 +38,11 @@ inline circlevr::Pose weaponGrabFlight(const circlevr::Pose& from,const circlevr
  const auto &a=from.orientation,&b=hand.orientation;
  const float s=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w<0?-t:t,r=1-t;
  return {normalize(Quat{a.x*r+b.x*s,a.y*r+b.y*s,a.z*r+b.z*s,a.w*r+b.w*s}),from.position+(hand.position-from.position)*t};
+}
+// The thin curve from the hand to the selected weapon leaves along the pointing
+// direction. t runs from the hand (0) to the weapon (1).
+inline circlevr::Vec3 weaponGrabCurve(circlevr::Vec3 hand,circlevr::Vec3 bend,circlevr::Vec3 weapon,float t){
+ return hand*((1-t)*(1-t))+bend*(2*t*(1-t))+weapon*(t*t);
 }
 // One pickup per squeeze. The squeeze must start on an empty hand.
 class WeaponGrabPress {

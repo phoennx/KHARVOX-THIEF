@@ -18,10 +18,11 @@ uintptr_t image(){return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
 uintptr_t ptr(uintptr_t a){uintptr_t p{};readField(a,p);return p;}
 uintptr_t resolve(NativeObjectIdentity id){return resolveNativeIdentity(id,[](uintptr_t a,auto& v){return readField(a,v);});}
 struct Request {NativeObjectIdentity owner;uint64_t session{},epoch{},tick{};};
-struct Target {NativeObjectIdentity owner,weapon;uint64_t tick{};};
+struct Target {NativeObjectIdentity owner,weapon;uint64_t tick{};LaserSightRay marker;};
 struct Taken {NativeObjectIdentity owner,weapon;uint32_t type{};uint64_t tick{};NativeObjectIdentity slots[2]{};};
 // A picked gun first flies from where it lay to the hand.
 struct Flight {NativeObjectIdentity owner,weapon;Pose from,home,wrote;std::chrono::steady_clock::time_point start;float seconds{};int motion{};unsigned steps{},resisted{};};
+std::atomic<uint64_t> readyAt{};
 std::mutex mutex;Request request;Target target;
 bool poseValid(const Pose& p){
  const auto& q=p.orientation;const float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
@@ -86,7 +87,7 @@ int nearbyWeapons(Vec3 center,float radius,uintptr_t (&out)[48]){
  const int count=reinterpret_cast<int(*)(const float*,const uint32_t*,int,uintptr_t*,int)>(image()+gameRva(0x1db4110,0x1edbf30))(sphere,types,2,out,48);
  return count<0?0:count>48?48:count;
 }
-NativeObjectIdentity selectTarget(const NativePlayerSample& p,NativeObjectIdentity current){
+NativeObjectIdentity selectTarget(const NativePlayerSample& p,NativeObjectIdentity current,LaserSightRay& marker){
  WeaponGrabView v;if(!grabView(p,v))return {};
  NativeObjectIdentity best;float bestScore=0;
  uintptr_t nearby[48]{};const int count=nearbyWeapons(v.hand.position,weaponGrabReachMetres*v.scale,nearby);
@@ -98,7 +99,12 @@ NativeObjectIdentity selectTarget(const NativePlayerSample& p,NativeObjectIdenti
   const float score=weaponGrabScore(v,at,id==current);
   if(score<0||(best.valid()&&score>=bestScore))continue;
   const auto control=weaponInteract(object);
-  if(control&&available(control,object,playerIdentity(p))){best=id;bestScore=score;}
+  if(control&&available(control,object,playerIdentity(p))){
+   best=id;bestScore=score;
+   const auto forward=circlevr::rotate(v.hand.orientation,{0,0,1});
+   marker={};marker.valid=marker.flashAttached=true;marker.from=v.hand.position+forward*(.1f*v.scale);marker.to=at+Vec3{0,.04f*v.scale,0};
+   marker.flashAt=marker.from+forward*(.5f*circlevr::length(marker.to-marker.from));
+  }
  }
  return best;
 }
@@ -155,6 +161,13 @@ bool weaponGrabTarget(const NativePlayerSample& p){
  std::lock_guard lock(mutex);const auto now=GetTickCount64();
  return target.weapon.valid()&&target.owner==playerIdentity(p)&&now-target.tick<=150;
 }
+void weaponGrabReady(bool open){readyAt=open?GetTickCount64():0;}
+LaserSightRay weaponGrabMarker(){
+ const auto now=GetTickCount64();if(now-readyAt>150)return {};
+ std::lock_guard lock(mutex);
+ if(!target.weapon.valid()||now-target.tick>150)return {};
+ auto marker=target.marker;marker.sampledAt=target.tick;return marker;
+}
 void requestWeaponGrab(const NativePlayerSample& p,const hands::Snapshot& s){
  std::lock_guard lock(mutex);request={playerIdentity(p),s.session,s.bindingsEpoch,GetTickCount64()};
 }
@@ -169,8 +182,9 @@ void processWeaponGrab(const NativePlayerSample& p){
  const auto step=flight.weapon.valid()?fly(p,flight):FlightStep::Lost;
  if(step==FlightStep::Flying)return;
  const bool arrived=step==FlightStep::Arrived;
- const auto chosen=arrived?flight.weapon:eligible(p)&&!taken.tick?selectTarget(p,previous):NativeObjectIdentity{};
- {std::lock_guard lock(mutex);target={playerIdentity(p),chosen,now};}
+ LaserSightRay marker;
+ const auto chosen=arrived?flight.weapon:eligible(p)&&!taken.tick?selectTarget(p,previous,marker):NativeObjectIdentity{};
+ {std::lock_guard lock(mutex);target={playerIdentity(p),chosen,now,marker};}
  const bool simulated=arrived&&flight.motion==physicsDriven;
  flight={};
  if(!chosen.valid())return;
