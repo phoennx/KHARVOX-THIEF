@@ -21,7 +21,7 @@ struct Request {NativeObjectIdentity owner;uint64_t session{},epoch{},tick{};};
 struct Target {NativeObjectIdentity owner,weapon;uint64_t tick{};};
 struct Taken {NativeObjectIdentity owner,weapon;uint32_t type{};uint64_t tick{};NativeObjectIdentity slots[2]{};};
 // A picked gun first flies from where it lay to the hand.
-struct Flight {NativeObjectIdentity owner,weapon;Pose from,home,wrote;std::chrono::steady_clock::time_point start;float seconds{};unsigned steps{};};
+struct Flight {NativeObjectIdentity owner,weapon;Pose from,home,wrote;std::chrono::steady_clock::time_point start;float seconds{};int motion{};unsigned steps{},resisted{};};
 std::mutex mutex;Request request;Target target;
 bool poseValid(const Pose& p){
  const auto& q=p.orientation;const float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
@@ -115,24 +115,35 @@ void drawTaken(const NativePlayerSample& p,Taken& taken,uint64_t now){
   taken={};return;
  }
 }
+// NdGameObject::SetPhysMotionType. A gun dropped a moment ago is still simulated
+// and Havok would put it back every frame, so the game drives it in flight.
+constexpr int gameDriven=2,physicsDriven=3;
+int motionType(uintptr_t object){int type=physicsDriven;if(const auto body=ptr(object+0x238))readField(body+0x50,type);return type;}
+void setMotionType(uintptr_t object,int type){
+ reinterpret_cast<bool(*)(uintptr_t,int,float)>(image()+gameRva(0x1ab6580,0x1bc1240))(object,type,0);
+}
 bool startFlight(const NativePlayerSample& p,uintptr_t weapon,NativeObjectIdentity id,Flight& flight){
  WeaponGrabView v;Locator l;
  if(!inventoryWeaponClass(image(),ptr(weapon),lostLegacy())||!grabView(p,v)||!readLocator(weapon,l))return false;
  const auto from=worldPose(l);
- flight={playerIdentity(p),id,from,l.local,{},std::chrono::steady_clock::now(),weaponGrabFlightSeconds(circlevr::length(from.position-v.hand.position)/v.scale)};
+ flight={playerIdentity(p),id,from,l.local,{},std::chrono::steady_clock::now(),weaponGrabFlightSeconds(circlevr::length(from.position-v.hand.position)/v.scale),motionType(weapon)};
+ if(flight.motion==physicsDriven)setMotionType(weapon,gameDriven);
  return true;
 }
 enum class FlightStep {Flying,Arrived,Lost};
 FlightStep fly(const NativePlayerSample& p,Flight& flight){
  const auto weapon=resolve(flight.weapon);WeaponGrabView v;Locator l;
  if(!weapon||!readLocator(weapon,l))return FlightStep::Lost;
- if(flight.owner!=playerIdentity(p)||!eligible(p)||!grabView(p,v)){writeLocal(weapon,flight.home);return FlightStep::Lost;}
- // Physics or a script moved the gun back: skip the rest of the flight.
- if(flight.steps&&circlevr::length(l.local.position-flight.wrote.position)>.01f*v.scale){
-  logf("ALPHA distance grab flight overridden after %u steps",flight.steps);return FlightStep::Arrived;
+ if(flight.owner!=playerIdentity(p)||!eligible(p)||!grabView(p,v)){
+  writeLocal(weapon,flight.home);if(flight.motion==physicsDriven)setMotionType(weapon,physicsDriven);
+  return FlightStep::Lost;
+ }
+ // Something else keeps moving the gun back: skip the rest of the flight.
+ if(flight.steps&&circlevr::length(l.local.position-flight.wrote.position)>.01f*v.scale&&++flight.resisted>3){
+  logf("ALPHA distance grab flight overridden after %u steps motion=%d",flight.steps,flight.motion);return FlightStep::Arrived;
  }
  const float t=std::chrono::duration<float>(std::chrono::steady_clock::now()-flight.start).count()/flight.seconds;
- if(t>=1){logf("ALPHA distance grab flight steps=%u seconds=%.3f",flight.steps,flight.seconds);return FlightStep::Arrived;}
+ if(t>=1){logf("ALPHA distance grab flight steps=%u seconds=%.3f motion=%d resisted=%u",flight.steps,flight.seconds,flight.motion,flight.resisted);return FlightStep::Arrived;}
  const auto world=weaponGrabFlight(flight.from,v.hand,t);
  const auto back=circlevr::conjugate(l.parent.orientation);
  flight.wrote={circlevr::normalize(back*world.orientation),circlevr::rotate(back,world.position-l.parent.position)};
@@ -160,6 +171,7 @@ void processWeaponGrab(const NativePlayerSample& p){
  const bool arrived=step==FlightStep::Arrived;
  const auto chosen=arrived?flight.weapon:eligible(p)&&!taken.tick?selectTarget(p,previous):NativeObjectIdentity{};
  {std::lock_guard lock(mutex);target={playerIdentity(p),chosen,now};}
+ const bool simulated=arrived&&flight.motion==physicsDriven;
  flight={};
  if(!chosen.valid())return;
  if(!arrived&&chosen!=previous)hands::requestHaptic(weaponHand(p.body),.15f,20);
@@ -176,6 +188,8 @@ void processWeaponGrab(const NativePlayerSample& p){
  // a pickup gesture. Ammo, inventory swap, sound and scripts stay native.
  reinterpret_cast<void(*)(uintptr_t,uintptr_t,uintptr_t,const void*)>(image()+gameRva(0x1b7d810,0x1c94670))(control,weapon,p.player,nullptr);
  delivering=false;
+ // A refused pickup lets the gun fall again.
+ if(simulated&&resolve(chosen)==weapon&&available(control,weapon,playerIdentity(p)))setMotionType(weapon,physicsDriven);
  hands::requestHaptic(weaponHand(p.body),.5f,45);
  logf("ALPHA distance grab weapon=%p type=%08x state=%s; native interact without pickup gesture",(void*)weapon,taken.type,p.state);
 }
@@ -185,10 +199,12 @@ void installWeaponGrab(){
  constexpr unsigned char interact[]{0x40,0x55,0x53,0x57,0x48,0x8d,0xac,0x24,0xc0,0xfc,0xff,0xff};
  constexpr unsigned char availability[]{0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x40};
  constexpr unsigned char query[]{0x40,0x55,0x48,0x81,0xec,0x30,0x03,0x00,0x00,0x48,0x8d,0xac,0x24,0xa0,0x00,0x00,0x00,0x48,0x83,0xe5,0x80};
- unsigned char a[sizeof(interact)]{},b[sizeof(availability)]{},c[sizeof(query)]{};
+ constexpr unsigned char motion[]{0x40,0x53,0x48,0x83,0xec,0x30,0x48,0x8b,0x81,0x38,0x02,0x00,0x00,0x8b,0xda,0xc5,0xf8,0x29,0x74,0x24,0x20,0xc5,0xf8,0x28,0xf2,0x48,0x85,0xc0};
+ unsigned char a[sizeof(interact)]{},b[sizeof(availability)]{},c[sizeof(query)]{},d[sizeof(motion)]{};
  ready=readMemory(image()+gameRva(0x1b7d810,0x1c94670),a,sizeof(a))&&!memcmp(a,interact,sizeof(a))&&
   readMemory(image()+gameRva(0x1b83460,0x1c9a360),b,sizeof(b))&&!memcmp(b,availability,sizeof(b))&&
-  readMemory(image()+gameRva(0x1db4110,0x1edbf30),c,sizeof(c))&&!memcmp(c,query,sizeof(c));
+  readMemory(image()+gameRva(0x1db4110,0x1edbf30),c,sizeof(c))&&!memcmp(c,query,sizeof(c))&&
+  readMemory(image()+gameRva(0x1ab6580,0x1bc1240),d,sizeof(d))&&!memcmp(d,motion,sizeof(d));
  logf("ALPHA distance grab installed=%d; native weapon query and pickup",bool(ready));
 }
 }
