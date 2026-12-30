@@ -790,7 +790,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool meleeHint=showMeleeHints&&combat&&!nativeHands&&
    groundMeleeHintState(actor.state)&&sample.hands[0].tracked&&sample.hands[1].tracked;
   const WORD face=publishControllerPromptContext(route,physical,now,attachedRope(actor.state)||groundRope,ledge,meleeHint,playerIdentity(actor),
-   route==InputRoute::Gameplay&&!strcmp(actor.state,".?AVScript@Player@@"),false,swapHands);
+   route==InputRoute::Gameplay&&!strcmp(actor.state,".?AVScript@Player@@"),false,swapHands,holdGripOnFoot);
   const bool cutscene=(route==InputRoute::Cinema||route==InputRoute::CinematicActions)&&scene.kind==NativeScene::Cutscene&&!scene.mainMenu&&!scene.loading&&!scene.document;
   const auto inputOwner=scene.lockpick.valid()?scene.lockpick:playerIdentity(actor);
   auto mapped=mapper.update(sample,route,options,now,firearm,attachedRope(actor.state),groundRope,empty,nativeHands,inputOwner,ledge,face,cutscene,combat&&heavyWeaponState(actor.state));
@@ -979,7 +979,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   !scene.nativeMovieOverlay&&player.rootValid&&groundMeleeHintState(player.state)&&sample.hands[0].tracked&&sample.hands[1].tracked;
  const bool swordDuel=meleeButtonRoute(route)&&!scene.document&&!scene.loading&&equippedDuelSaber(player);
  const auto duelPhase=swordDuelPhase(owner,swordDuel,suspended);
- const WORD promptedFace=publishControllerPromptContext(route,physical,now,attachedRope(player.state)||groundRope,ledgeAction,meleeHint,owner,route==InputRoute::Gameplay&&std::string_view(player.state)==".?AVScript@Player@@",swordDuel,swapHands);
+ const WORD promptedFace=publishControllerPromptContext(route,physical,now,attachedRope(player.state)||groundRope,ledgeAction,meleeHint,owner,route==InputRoute::Gameplay&&std::string_view(player.state)==".?AVScript@Player@@",swordDuel,swapHands,holdGripOnFoot);
  const bool cutscene=(route==InputRoute::Cinema||route==InputRoute::CinematicActions)&&scene.kind==NativeScene::Cutscene&&!scene.mainMenu&&!scene.loading&&!scene.document;
  const bool carryingHeavy=combat&&heavyWeaponState(player.state);
  auto mapped=mapper.update(sample,route,options,now,firearm,attachedRope(player.state),groundRope,unarmedLT,nativeHands,owner,ledgeAction,promptedFace,cutscene,carryingHeavy,duelPhase,(keycard||portrait)&&unarmedLT);auto xr=mapped.pad;const bool valid=mapped.valid;
