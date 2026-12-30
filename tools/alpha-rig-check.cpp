@@ -631,6 +631,12 @@ int main(int argc,char** argv){
    fillPose(pose);applyFirstPersonCamera(p,scene,head,true,pose);firstPersonView(p,view);
    const auto expected=normalize(Quat::fromAxisAngle({0,1,0},-30.f*3.14159265359f/180.f)*release);
    require(pad.sThumbRX==0&&closeFloat(view.orientation.y,expected.y)&&closeFloat(view.orientation.w,expected.w),"release restores ordinary snap turning");
+   // The grab alignment or a cart path turns the body without the right stick.
+   Sleep(320);p.body=BodyContext::PushPull;strcpy_s(p.state,".?AVPushPull@Player@@");
+   fillPose(pose);applyFirstPersonCamera(p,scene,head,true,pose);firstPersonView(p,view);const auto still=view.orientation;
+   body=Quat::fromAxisAngle({0,1,0},1.2f);memcpy(p.rootRotation,&body,sizeof(body));
+   fillPose(pose);applyFirstPersonCamera(p,scene,head,true,pose);firstPersonView(p,view);
+   require(closeFloat(view.orientation.y,still.y)&&closeFloat(view.orientation.w,still.w),"unrequested cart turn leaves the view alone");
    puts("PushPull native steering, first-poll handoff, attached view, free HMD look/contact arms and release checks passed.");return 0;
   }
   if(argc>1&&!strcmp(argv[1],"--crouch-legs")){

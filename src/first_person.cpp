@@ -67,7 +67,7 @@ struct Rig {
  ClimbLateralIntent lateralClimb;
  ClimbLateralSelection lateralSelection;
  bool boat{},boatFirst{};float boatYaw{};BoatEyeAnchor boatEye;
- bool pushing{};float pushYaw{};
+ bool pushing{};float pushYaw{};uint64_t pushTurnAt{};
  struct {NativeObjectIdentity gun;float pitch{},bodyYaw{};
   struct {float axis{};uint64_t tick{},session{};} command;
   bool input{},view{},release{};} turret;
@@ -927,15 +927,15 @@ bool applyFirstPersonCamera(const NativePlayerSample& player,const SceneSample& 
  const bool bodyHeadingValid=player.rootRotationValid&&std::hypot(bodyForward.x,bodyForward.z)>.01f;
  const float bodyYaw=heading(body),viewYaw=heading(rig.cameraRotation);
  // PushPull's native motor turns both actor and cart. Follow ONLY its actual
- // world-up delta, never the authored orbit or HMD heading. Entering the
- // action does not cancel a physical look to the side. Native hands remain
+ // world-up delta while the right stick requests it: the grab alignment and a
+ // cart following its own path must not turn the user's view. Native hands stay
  // on their contact points, so no later free-arm solve fights this rotation.
  const bool pushing=bodyFirstPerson&&player.body==BodyContext::PushPull&&bodyHeadingValid;
- if(pushing&&rig.pushing){
+ if(pushing&&rig.pushing&&rig.pushTurnAt&&now-rig.pushTurnAt<300){
   const float delta=policy::wrap(bodyYaw-rig.pushYaw);
   rig.baseYaw+=delta;rig.cameraRotation=circlevr::normalize(yaw(delta)*rig.cameraRotation);updateFrame();
  }
- if(pushing!=rig.pushing)logf("ALPHA push-pull view %s; native body yaw, free HMD look, right stick steers cart",pushing?"attached":"released");
+ if(pushing!=rig.pushing)logf("ALPHA push-pull view %s; free HMD look, right stick steers cart and view",pushing?"attached":"released");
  rig.pushing=pushing;rig.pushYaw=bodyYaw;
  // Stick input changes ONLY the gun's target. Carry the view by the actual
  // mounted actor's yaw, after the native motor/limits have accepted it. Never
@@ -1462,6 +1462,7 @@ void firstPersonMovement(const hands::Snapshot& sample,XINPUT_GAMEPAD& pad,bool 
  if(pushPull){
   // Native Player PushPull consumes BOTH stick world vectors. RX drives its
   // yaw request, not a second camera turn. Vertical look is HMD-only here.
+  if(std::abs(int(pad.sThumbRX))>7000)rig.pushTurnAt=GetTickCount64();
   pad.sThumbRY=0;rig.follow={};return;
  }
  if(rig.body==BodyContext::Vehicle){
