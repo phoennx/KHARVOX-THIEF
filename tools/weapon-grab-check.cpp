@@ -20,6 +20,12 @@ int main(){try{
  check(score({std::numeric_limits<float>::quiet_NaN(),0,1})<0,"invalid position");
  auto big=v;big.scale=2;big.eye.position=v.eye.position*2;big.hand.position=v.hand.position*2;
  check(std::abs(weaponGrabScore(big,{0,0,3.4f},false)-score({0,0,1.7f}))<.001f,"world scale");
+ const circlevr::Pose from{circlevr::Quat::fromAxisAngle({0,1,0},1),{0,0,2}};auto hand=v.hand;hand.orientation={0,0,0,-1};
+ check(circlevr::length(weaponGrabFlight(from,hand,0).position-from.position)<.001f,"flight starts where the gun lay");
+ const auto end=weaponGrabFlight(from,hand,1);
+ check(circlevr::length(end.position-hand.position)<.001f&&std::abs(end.orientation.w)>.999f,"flight ends in the hand");
+ const auto mid=weaponGrabFlight(from,hand,.5f).orientation;
+ check(std::abs(mid.x*mid.x+mid.y*mid.y+mid.z*mid.z+mid.w*mid.w-1)<.001f&&std::abs(mid.w)>.87f,"shortest turn");
  WeaponGrabPress p;
  check(!p.update(true,false,true).pressed,"open hand");
  auto r=p.update(true,true,true);check(r.pressed&&r.consumed,"squeeze over a gun");

@@ -7,6 +7,7 @@
 #include "native_hand_action.hpp"
 #include "shoulder_grab.hpp"
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -19,13 +20,16 @@ uintptr_t resolve(NativeObjectIdentity id){return resolveNativeIdentity(id,[](ui
 struct Request {NativeObjectIdentity owner;uint64_t session{},epoch{},tick{};};
 struct Target {NativeObjectIdentity owner,weapon;uint64_t tick{};};
 struct Taken {NativeObjectIdentity owner,weapon;uint32_t type{};uint64_t tick{};NativeObjectIdentity slots[2]{};};
+// A picked gun first flies from where it lay to the hand.
+struct Flight {NativeObjectIdentity owner,weapon;Pose from,home,wrote;std::chrono::steady_clock::time_point start;float seconds{};unsigned steps{};};
 std::mutex mutex;Request request;Target target;
 bool poseValid(const Pose& p){
  const auto& q=p.orientation;const float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
  return std::isfinite(circlevr::length(p.position))&&n>.9f&&n<1.1f;
 }
 // NdGameObject locator: +130/+140 local to the parent cached at +110/+120.
-bool worldPosition(uintptr_t object,Vec3& out){
+struct Locator {Pose parent,local;};
+bool readLocator(uintptr_t object,Locator& out){
  float f[16]{};if(!readMemory(object+0x110,f,sizeof(f)))return false;
  uint32_t index{},generation{},check{};
  if(readField(object+0x108,index)&&index<0x100000&&readField(object+0x10c,generation)){
@@ -33,10 +37,16 @@ bool worldPosition(uintptr_t object,Vec3& out){
   float live[8]{};
   if(parent&&readField(parent+0x50,check)&&check==generation&&readMemory(parent,live,sizeof(live)))memcpy(f,live,sizeof(live));
  }
- const Pose parent{{f[4],f[5],f[6],f[7]},{f[0],f[1],f[2]}};
- if(!poseValid(parent))return false;
- out=parent.position+circlevr::rotate(parent.orientation,{f[8],f[9],f[10]});
- return std::isfinite(circlevr::length(out));
+ out={{{f[4],f[5],f[6],f[7]},{f[0],f[1],f[2]}},{{f[12],f[13],f[14],f[15]},{f[8],f[9],f[10]}}};
+ return poseValid(out.parent)&&poseValid(out.local);
+}
+Pose worldPose(const Locator& l){
+ return {l.parent.orientation*l.local.orientation,l.parent.position+circlevr::rotate(l.parent.orientation,l.local.position)};
+}
+void writeLocal(uintptr_t object,const Pose& local){
+ auto* f=reinterpret_cast<float*>(object+0x130);
+ f[0]=local.position.x;f[1]=local.position.y;f[2]=local.position.z;
+ f[4]=local.orientation.x;f[5]=local.orientation.y;f[6]=local.orientation.z;f[7]=local.orientation.w;
 }
 uint32_t weaponType(uintptr_t weapon){uint32_t type{};readField(weapon+gameRva(0x820,0x860),type);return type;}
 NativeObjectIdentity slotWeapon(const NativePlayerSample& p,int slot){
@@ -83,7 +93,8 @@ NativeObjectIdentity selectTarget(const NativePlayerSample& p,NativeObjectIdenti
  for(int i=0;i<count;++i){
   const auto object=nearby[i];NativeObjectIdentity id{ptr(object+0xa8)};
   if(!readField(object+0xbc,id.generation)||resolve(id)!=object||id==slotWeapon(p,0)||id==slotWeapon(p,1))continue;
-  Vec3 at;if(!worldPosition(object,at))continue;
+  Locator l;if(!readLocator(object,l))continue;
+  const Vec3 at=worldPose(l).position;
   const float score=weaponGrabScore(v,at,id==current);
   if(score<0||(best.valid()&&score>=bestScore))continue;
   const auto control=weaponInteract(object);
@@ -104,6 +115,30 @@ void drawTaken(const NativePlayerSample& p,Taken& taken,uint64_t now){
   taken={};return;
  }
 }
+bool startFlight(const NativePlayerSample& p,uintptr_t weapon,NativeObjectIdentity id,Flight& flight){
+ WeaponGrabView v;Locator l;
+ if(!inventoryWeaponClass(image(),ptr(weapon),lostLegacy())||!grabView(p,v)||!readLocator(weapon,l))return false;
+ const auto from=worldPose(l);
+ flight={playerIdentity(p),id,from,l.local,{},std::chrono::steady_clock::now(),weaponGrabFlightSeconds(circlevr::length(from.position-v.hand.position)/v.scale)};
+ return true;
+}
+enum class FlightStep {Flying,Arrived,Lost};
+FlightStep fly(const NativePlayerSample& p,Flight& flight){
+ const auto weapon=resolve(flight.weapon);WeaponGrabView v;Locator l;
+ if(!weapon||!readLocator(weapon,l))return FlightStep::Lost;
+ if(flight.owner!=playerIdentity(p)||!eligible(p)||!grabView(p,v)){writeLocal(weapon,flight.home);return FlightStep::Lost;}
+ // Physics or a script moved the gun back: skip the rest of the flight.
+ if(flight.steps&&circlevr::length(l.local.position-flight.wrote.position)>.01f*v.scale){
+  logf("ALPHA distance grab flight overridden after %u steps",flight.steps);return FlightStep::Arrived;
+ }
+ const float t=std::chrono::duration<float>(std::chrono::steady_clock::now()-flight.start).count()/flight.seconds;
+ if(t>=1){logf("ALPHA distance grab flight steps=%u seconds=%.3f",flight.steps,flight.seconds);return FlightStep::Arrived;}
+ const auto world=weaponGrabFlight(flight.from,v.hand,t);
+ const auto back=circlevr::conjugate(l.parent.orientation);
+ flight.wrote={circlevr::normalize(back*world.orientation),circlevr::rotate(back,world.position-l.parent.position)};
+ writeLocal(weapon,flight.wrote);++flight.steps;
+ return FlightStep::Flying;
+}
 }
 bool weaponGrabTarget(const NativePlayerSample& p){
  std::lock_guard lock(mutex);const auto now=GetTickCount64();
@@ -116,17 +151,23 @@ void processWeaponGrab(const NativePlayerSample& p){
  if(!ready)return;
  static thread_local bool delivering{};if(delivering)return; // native pickup can update the controller again
  const auto now=GetTickCount64();
- static Taken taken;
+ static Taken taken;static Flight flight;
  drawTaken(p,taken,now);
  Request press;NativeObjectIdentity previous;
  {std::lock_guard lock(mutex);press=request;request={};previous=target.weapon;}
- const auto chosen=eligible(p)&&!taken.tick?selectTarget(p,previous):NativeObjectIdentity{};
+ const auto step=flight.weapon.valid()?fly(p,flight):FlightStep::Lost;
+ if(step==FlightStep::Flying)return;
+ const bool arrived=step==FlightStep::Arrived;
+ const auto chosen=arrived?flight.weapon:eligible(p)&&!taken.tick?selectTarget(p,previous):NativeObjectIdentity{};
  {std::lock_guard lock(mutex);target={playerIdentity(p),chosen,now};}
+ flight={};
  if(!chosen.valid())return;
- if(chosen!=previous)hands::requestHaptic(weaponHand(p.body),.15f,20);
+ if(!arrived&&chosen!=previous)hands::requestHaptic(weaponHand(p.body),.15f,20);
  const auto input=hands::latest();
- if(!press.tick||now-press.tick>150||press.owner!=playerIdentity(p)||press.session!=input.session||press.epoch!=input.bindingsEpoch)return;
- const auto weapon=resolve(chosen);const auto control=weapon?weaponInteract(weapon):0;if(!control)return;
+ if(!arrived&&(!press.tick||now-press.tick>150||press.owner!=playerIdentity(p)||press.session!=input.session||press.epoch!=input.bindingsEpoch))return;
+ const auto weapon=resolve(chosen);const auto control=weapon?weaponInteract(weapon):0;
+ if(!control||!available(control,weapon,playerIdentity(p)))return;
+ if(!arrived&&startFlight(p,weapon,chosen,flight))return;
  const bool loose=inventoryWeaponClass(image(),ptr(weapon),lostLegacy());
  taken={playerIdentity(p),chosen,loose?weaponType(weapon):0,now,{slotWeapon(p,0),slotWeapon(p,1)}};
  {std::lock_guard lock(mutex);target={};}

@@ -30,6 +30,15 @@ inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool 
  if(!(covered<=9*slack||pointed<=15*slack))return -1;
  return std::min(covered/9,pointed/15)/slack+distance*.1f;
 }
+inline float weaponGrabFlightSeconds(float metres){return std::clamp(.08f+.04f*metres,.08f,.22f);}
+// Accelerates toward the hand, wherever the hand is now, and turns into it.
+inline circlevr::Pose weaponGrabFlight(const circlevr::Pose& from,const circlevr::Pose& hand,float t){
+ using namespace circlevr;
+ t=std::clamp(t,0.f,1.f);t*=t;
+ const auto &a=from.orientation,&b=hand.orientation;
+ const float s=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w<0?-t:t,r=1-t;
+ return {normalize(Quat{a.x*r+b.x*s,a.y*r+b.y*s,a.z*r+b.z*s,a.w*r+b.w*s}),from.position+(hand.position-from.position)*t};
+}
 // One pickup per squeeze. The squeeze must start on an empty hand.
 class WeaponGrabPress {
  bool armed{},reserved{};
