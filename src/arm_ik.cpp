@@ -346,15 +346,20 @@ void update(safetyhook::Context& c){
  if(!primaryBound&&!calibrated)primaryToWeapon=currentBinding;
  const auto input=hands::visualLatest();const auto nowInput=GetTickCount64();
  const auto recenter=firstPersonRecenterSerial();
- if(support.ownerHandle!=p.handle||support.generation!=p.generation||support.weaponHandle!=weaponHandle||support.weaponGeneration!=weaponGen||
-    support.session!=input.session||support.epoch!=input.bindingsEpoch||support.recenter!=recenter){
-  support={};support.ownerHandle=p.handle;support.generation=p.generation;support.weaponHandle=weaponHandle;support.weaponGeneration=weaponGen;
-  support.session=input.session;support.epoch=input.bindingsEpoch;support.recenter=recenter;
- }
- support.last=nowInput;
  const auto& control=input.hands[off];const bool index=control.profile==hands::Profile::Index;
  const float squeeze=index?control.squeezeForce:control.squeeze;
  static const float gripThreshold=alphaNumber("THIEF_GRIP_THRESHOLD",.65f,.3f,.95f),indexThreshold=alphaNumber("THIEF_INDEX_GRIP_FORCE",.2f,.05f,.8f);
+ static uint64_t squeezedAt{};
+ if(!std::isfinite(squeeze)||squeeze<(index?indexThreshold:gripThreshold))squeezedAt=0;else if(!squeezedAt)squeezedAt=nowInput;
+ if(support.ownerHandle!=p.handle||support.generation!=p.generation||support.weaponHandle!=weaponHandle||support.weaponGeneration!=weaponGen||
+    support.session!=input.session||support.epoch!=input.bindingsEpoch||support.recenter!=recenter){
+  // A support grip squeezed just before the new gun reaches the hand still counts.
+  const bool early=support.ownerHandle==p.handle&&support.generation==p.generation&&support.session==input.session&&support.epoch==input.bindingsEpoch&&
+   support.recenter==recenter&&squeezedAt&&nowInput-squeezedAt<=1000;
+  support={};support.grab.armed=early;support.ownerHandle=p.handle;support.generation=p.generation;support.weaponHandle=weaponHandle;support.weaponGeneration=weaponGen;
+  support.session=input.session;support.epoch=input.bindingsEpoch;support.recenter=recenter;
+ }
+ support.last=nowInput;
  const bool fresh=input.focused&&input.tick&&nowInput>=input.tick&&nowInput-input.tick<=100;
  const auto& firing=input.hands[main];
  const bool inputValid=weapon&&weaponHandle&&input.focused&&!control.menu&&!firing.menu;

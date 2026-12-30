@@ -105,7 +105,7 @@ struct Finger {
  uint32_t nameHash{};
 };
 struct Profile {
- uintptr_t weapon{},handle{};uint32_t generation{};Local prop{};
+ uintptr_t weapon{},handle{};uint32_t generation{},type{};Local prop{};
  std::vector<Matrix> fingers;bool ready{},mirroredSource{};uint64_t stableSince{};
  Local palms[2]{};circlevr::Pose supportCandidate{},support{},primaryToWeapon{};
  uint64_t supportSince{},supportLast{};bool supportReady{};
@@ -257,6 +257,18 @@ struct State {
    p.weapon=currentWeapon;
   }return &p;
  }return nullptr;}
+ Profile& add(Profile p){if(profiles.size()==16)profiles.erase(profiles.begin());profiles.push_back(std::move(p));return profiles.back();}
+ // Every picked gun is a new native object. Reuse the grip learned on the same
+ // model, so the support hand need not wait for the equip animation to settle.
+ Profile* reuse(uint32_t type){
+  const Profile* known{};
+  if(type)for(const auto& p:profiles)if(p.type==type&&p.ready&&p.primaryReady&&p.supportReady&&(!known||p.aimedSupport>=known->aimedSupport))known=&p;
+  if(!known)return nullptr;
+  auto p=*known;p.weapon=currentWeapon;p.handle=weaponHandle;p.generation=weaponGeneration;
+  p.stableSince=updated;p.supportSince=p.supportLast=p.propSince=p.propLast=p.aimedSince=p.aimedLast=0;
+  logf("ALPHA weapon grip reused weapon=%p generation=%u type=%08x aimed=%d; same model",(void*)p.weapon,p.generation,type,p.aimedSupport);
+  return &add(std::move(p));
+ }
 };
 std::mutex mutex;State state;
 std::atomic<uintptr_t> scheduledFingerAnim{};
@@ -628,7 +640,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // Side1 alone is insufficient during pickup/restore: the native prop can
  // still be at a holster or the opposite hand. Do not learn that transition.
  if(!controllerWeaponPrimaryAttached(p,weapon))return;
- uint32_t type{};if(lostLegacy()&&readField(weapon+0x860,type))modelGrip_=legacyGripFit(equippedLegacyAttachmentType(weapon,type));
+ uint32_t type{};if(readField(weapon+gameRva(0x820,0x860),type)&&lostLegacy())modelGrip_=legacyGripFit(type=equippedLegacyAttachmentType(weapon,type));
  if(!(alphaSettings().gestureTraversal&&ledgeWeaponContext(p.state))&&
     !trackedFirstPersonArms(p.body,p.state))return;
  if(!ensureLayout(p,anim,skeleton,asset))return;
@@ -646,7 +658,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // Observed rifle: dominant prop 7.3cm from palm; the opposite-cover support
  // prop is27.6cm away. Do not learn that support pose as a primary-hand grip.
  // Unqualified weapons remain native; no pistol pose is reused for a rifle.
- auto* profile=s.profile();
+ auto* profile=s.profile();if(!profile&&!modelGrip_)profile=s.reuse(type);
  const auto close=[](const Local& a,const Local& b){return std::abs(a.rotation.x*b.rotation.x+a.rotation.y*b.rotation.y+a.rotation.z*b.rotation.z+a.rotation.w*b.rotation.w)>.999f&&circlevr::length(a.position-b.position)<.003f;};
  // A pistol can have BOTH locators within5cm. Distance alone cannot reject
  // its dominant hand. An already qualified exact prop is stronger evidence;
@@ -674,7 +686,7 @@ WeaponGripScope::WeaponGripScope(const NativePlayerSample& p,uintptr_t anim,uint
  // sidearm is still transitioning to its native aim pose on first equip.
  const bool fitSidearm=lostLegacy()&&p.body!=BodyContext::Cover&&weaponState!=3&&s.updated>=s.captureAfter&&controllerWeaponSlot(p,weapon)==0;
  const bool fitModel=modelGrip_&&weaponState!=3&&s.updated>=s.captureAfter;
- if(!profile&&(source||fitModel||fitSidearm)){if(s.profiles.size()==8)s.profiles.erase(s.profiles.begin());s.profiles.push_back({weapon,weaponHandle,generation,wanted});profile=&s.profiles.back();profile->mirroredSource=oppositeSource;profile->stableSince=s.updated;}
+ if(!profile&&(source||fitModel||fitSidearm)){profile=&s.add({weapon,weaponHandle,generation,type,wanted});profile->mirroredSource=oppositeSource;profile->stableSince=s.updated;}
  if(!profile)return;
  if(fitModel&&!profile->supportReady&&bindLegacyGrip(*modelGrip_,s,*profile,main))
   logf("TLL fitted both grips on equip type=%08x weapon=%p generation=%u side=%u",type,(void*)weapon,generation,main);

@@ -36,6 +36,16 @@ void require(bool v,const char* msg){if(!v)throw std::runtime_error(msg);}
 static_assert(thief::inventoryWeaponClass(0x140000000,0x142946aa8)); // RPG
 static_assert(thief::inventoryWeaponClass(0x140000000,0x14294a9e8));
 static_assert(!thief::inventoryWeaponClass(0x140000000,0x142949130)); // empty-hand placeholder
+void checkReusedGrip(){
+ using namespace thief;
+ State s;s.updated=5000;Profile a;a.weapon=1;a.handle=2;a.generation=3;a.type=7;a.ready=a.primaryReady=a.supportReady=a.aimedSupport=true;a.support.position={0,0,.4f};a.aimedSince=9;
+ auto hip=a;hip.handle=4;hip.aimedSupport=false;hip.support.position={0,0,.3f};auto raw=a;raw.handle=5;raw.type=8;raw.supportReady=false;
+ s.profiles={a,hip,raw};s.currentWeapon=10;s.weaponHandle=11;s.weaponGeneration=12;
+ require(!s.reuse(0)&&!s.reuse(8)&&!s.reuse(9)&&!s.profile(),"only a fully learned grip of the same model is reused");
+ const auto* p=s.reuse(7);
+ require(p&&p==s.profile()&&p->weapon==10&&p->aimedSupport&&p->support.position.z==.4f&&!p->aimedSince&&p->stableSince==5000,"a new gun starts with the best grip of its model");
+ for(unsigned i=0;i<40;++i){++s.weaponHandle;require(s.reuse(7)&&s.profile()&&s.profiles.size()<=16,"repeated pickups stay bounded and keep the grip");}
+}
 thief::State checkNativePistolReference(){
  using namespace thief;
  std::ifstream file("research/cold-grip-r037/pistol-reference-fixture.bin",std::ios::binary);
@@ -81,7 +91,7 @@ thief::State checkNativePistolReference(){
  printf("Native pistol fixture: finger reconstruction maximum error %.6f; cold start, avatar scale and layout rejection passed.\n",error);
  return originalRig;
 }
-int main(int argc,char** argv){try{
+int main(int argc,char** argv){try{checkReusedGrip();
  using namespace thief;
  if(argc==2&&!strcmp(argv[1],"--layout")){
   printf("State size=%zu player=%zu handle=%zu anim=%zu skeleton=%zu asset=%zu profiles=%zu generation=%zu currentWeapon=%zu capture=%zu supportHeld=%zu\n",sizeof(State),offsetof(State,player),offsetof(State,handle),offsetof(State,anim),offsetof(State,skeleton),offsetof(State,asset),offsetof(State,profiles),offsetof(State,generation),offsetof(State,currentWeapon),offsetof(State,capture),offsetof(State,supportHeld));
