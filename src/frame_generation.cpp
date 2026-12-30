@@ -237,7 +237,7 @@ RWTexture2D<float> outDepth:register(u0); RWTexture2D<float2> outMotion:register
    auto& eye=synth->eyes[i];eye.color=e.output->color;eye.storage=e.output;eye.linearHdr=eye.tonemappedLinear=false;eye.colorSpace=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;eye.fence=fence;eye.readyValue=fenceValue+1;
    // Generated color already contains the depth-tested laser. No second
    // overlay against an unrelated endpoint depth/pose in the presenter.
-   eye.laser={};eye.worldLaser={};eye.shotVisual={};eye.ammo={};eye.npcLasers={};
+   eye.laser={};eye.worldLaser={};eye.shotVisual={};eye.grabMarker={};eye.ammo={};eye.npcLasers={};
    if(canInterpolate){
     const auto& oldAmmo=previous->eyes[i].ammo;auto& ammo=eye.ammo;
     if(ammo.valid&&oldAmmo.valid&&ammo.serial==oldAmmo.serial){ammo.pose.position=(oldAmmo.pose.position+ammo.pose.position)*.5f;ammo.pose.orientation=reloadMidpoint(oldAmmo.pose.orientation,ammo.pose.orientation);ammo.tick=(ammo.tick+oldAmmo.tick)/2;}else ammo.valid=false;

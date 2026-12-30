@@ -160,6 +160,8 @@ sealed class Launcher : Window {
             "Draw the sidearm from the hip on your weapon-hand side instead of across your torso.");
         Bool(input,"hold_grip_weapons","Hold grip to keep weapon",
             "A weapon stays in your hand while you hold either grip. Release both to holster. The trigger only fires a weapon in your hand. B reloads, or jumps without a weapon in hand and while swimming or climbing. Right stick up also jumps, right stick down crouches and A focuses.");
+        Bool(input,"distance_grab","Distance weapon grab",
+            "Hold your empty weapon hand over a gun lying nearby, or point at it, and squeeze the grip: the gun comes to your hand. A light vibration tells you a gun is in reach. Needs Hold grip to keep weapon.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
             "Speeds up stick weapon changes and shoulder or hip draws in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
