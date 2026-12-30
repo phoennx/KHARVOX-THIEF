@@ -15,6 +15,7 @@ struct StereoRig {
  std::array<XrView,2> views{};
  XrPosef head{};
  XrTime displayTime{};
+ XrTime poseTime{}; // time the head and eyes were predicted for
  uint64_t serial{}, epoch{}, locatedAt{};
  uintptr_t cameraOwner{};
  uintptr_t cinemaController{};
@@ -37,7 +38,7 @@ inline bool sameDeathCameraAfterWait(const SceneSample& before,const SceneSample
   now.controller==before.controller&&now.controllerHandle==before.controllerHandle&&
   now.controllerGeneration==before.controllerGeneration&&!strcmp(now.name,before.name);
 }
-void updateStereoRig(const XrView* views, const XrPosef& head, XrTime time, bool valid,float cinemaScreenWidth);
+void updateStereoRig(const XrView* views, const XrPosef& head, XrTime time, XrTime poseTime, bool valid,float cinemaScreenWidth);
 StereoRig stereoRig();
 // The adapter supplies dedicated immutable color copies, in COMMON state. It must
 // not reuse their storage while the pair is held by this bridge or the presenter.
@@ -72,7 +73,8 @@ struct StereoEye {
 };
 struct StereoPair { std::array<StereoEye,2> eyes; uint64_t serial{}, createdAt{}; bool generated{};uint64_t sourceSerial{}; };
 bool publishStereoEye(StereoEye eye);
-std::shared_ptr<const StereoPair> completedStereoPair();
+// renderedBefore: only a pair whose rig display time is earlier (0 = latest pair).
+std::shared_ptr<const StereoPair> completedStereoPair(XrTime renderedBefore=0);
 uint64_t stereoPairsProduced();
 void clearStereoBridge();
 }

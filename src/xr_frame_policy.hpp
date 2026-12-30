@@ -22,10 +22,12 @@ constexpr bool xrRetainRealPair(bool external,bool requestedFrameGeneration,bool
 }
 // Oculus already schedules successful frames in xrWaitFrame. Adding a full
 // wall-clock period before entering that call can miss its next wakeup and
-// encourage half-rate pacing. Retain the established VDXR/unknown-runtime
-// guard, including fresh/discard alternation, and guard abandoned Meta frames.
-constexpr bool xrRuntimePacesCompletedFrames(std::string_view runtime,bool externalFrameLoop=false) {
- return externalFrameLoop||runtime=="Oculus";
+// encourage half-rate pacing. Virtual Desktop does the same: measured in a 72 Hz
+// headset session, the timer made mono cutscenes late about 7 times more often.
+// Its FrameGen cadence is unmeasured and keeps the guard, as do other runtimes.
+// Abandoned frames are guarded everywhere.
+constexpr bool xrRuntimePacesCompletedFrames(std::string_view runtime,bool externalFrameLoop=false,bool frameGeneration=false) {
+ return externalFrameLoop||runtime=="Oculus"||(runtime=="VirtualDesktopXR"&&!frameGeneration);
 }
 // The guard protects runtimes which return immediately after a discarded
 // frame. Advance its intended phase, not the last (slightly late) timer wake:
@@ -64,6 +66,11 @@ struct XrDisplayCadence {
   return reportedPeriod?reportedPeriod:fastestObserved?fastestObserved:predicted;
  }
 };
+// Display time to predict tracked poses for. A display-paced pair is released
+// by this frame but shown by the next one, one refresh later.
+constexpr int64_t xrPoseTime(int64_t display,int64_t period,bool shownNextFrame){
+ return shownNextFrame&&period>0?display+period:display;
+}
 struct XrFrameSubmissionPlan {
  bool endFrame{};
  uint32_t layerCount{};

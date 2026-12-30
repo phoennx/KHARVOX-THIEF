@@ -8,6 +8,7 @@
 #include "grenade_arc_buffers.hpp"
 #include "native_dlss.hpp"
 #include "frame_generation.hpp"
+#include "display_pacing.hpp"
 #include "exception_probe.hpp"
 #include "camera_hook.hpp"
 #include "particle_eye_views.hpp"
@@ -46,7 +47,7 @@
 namespace {
 safetyhook::InlineHook* hook{};
 std::atomic<bool> installed{},requested{},used{};
-bool pairProbe{},continuousMode{},rainBasisReady{};
+bool pairProbe{},continuousMode{},rainBasisReady{},sharedShadowsReady{};
 std::atomic<bool> stereoEnabled{};
 std::atomic<bool> singleEyeComparison{};
 std::atomic<bool> nativeTemporalComparison{};
@@ -88,6 +89,30 @@ bool installWaterPropertiesOnce(uintptr_t base){
     !thief::readMemory(base+thief::gameRva(0x1577601,0x1662dd1),b.data(),b.size())||b!=end)return false;
  waterPropertiesEnd=base+thief::gameRva(0x1577601,0x1662dd1);
  auto* h=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+thief::gameRva(0x15773e3,0x1662bb3)),waterPropertiesOnce));
+ return bool(*h);
+}
+// Shadow maps are view independent: the light cameras are prepared once per
+// frame and each eye only rebases its viewport upload (LocalShadowRasterViews),
+// so the second eye would redraw the same depth into the same atlas/cascades.
+// While the second eye records, KickOffRenderJob runs these jobs as no-ops; the
+// second eye samples the maps its first eye left on the GPU queue.
+std::atomic<bool> sharedShadowEye{};
+std::array<uintptr_t,5> sharedShadowJobs{};
+std::atomic<unsigned> sharedShadowSkips{};
+void skippedShadowJob(uint64_t){}
+void shareEyeShadowJob(safetyhook::Context& ctx){
+ if(!sharedShadowEye.load(std::memory_order_relaxed))return;
+ for(auto job:sharedShadowJobs)if(ctx.rcx==job){ctx.rcx=reinterpret_cast<uintptr_t>(&skippedShadowJob);sharedShadowSkips.fetch_add(1,std::memory_order_relaxed);return;}
+}
+bool installSharedEyeShadows(uintptr_t base){
+ wchar_t flag[2]{};GetEnvironmentVariableW(L"THIEF_SHARED_EYE_SHADOWS",flag,2);if(flag[0]==L'0'||thief::lostLegacy())return false;
+ const std::array<unsigned char,10> entry{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};std::array<unsigned char,10> actual{};
+ if(!thief::readMemory(base+0x15670d0,actual.data(),actual.size())||actual!=entry)return false;
+ // RenderLocalShadowPrePass clears the local atlas tiles, so it is skipped
+ // together with the spot/omni draws; PreSunShadowPass and the screen-space
+ // resolves (sun, cloud, local) still run for every eye.
+ sharedShadowJobs={base+0x156cbb0,base+0x156cee0,base+0x156d320,base+0x156dfc0,base+0x156e290};
+ auto* h=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+0x15670d0),shareEyeShadowJob));
  return bool(*h);
 }
 void coarseAllocateOnce(safetyhook::Context& ctx){uintptr_t p{};if(thief::readField(ctx.r15+8,p)&&isReplay(p))ctx.r9=0;}
@@ -565,7 +590,7 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  auto scene=thief::observeScene();
  thief::StallScope stall(thief::StallLane::Render,"prepare-and-pace",thief::stereoScene(scene),true);
  bool run=(continuousMode?stereoEnabled.load():(requested.load()&&!used.load()))&&mgr==base+thief::gameRva(0x62cc330,0x64778a0)&&thief::stereoScene(scene);
-  if(run&&continuousMode)thief::paceFrameGeneration();
+  if(run&&continuousMode){thief::paceFrameGeneration();thief::paceStereoProducer();}
   auto rig=run?thief::stereoRig():thief::StereoRig{};
  run=run&&thief::stereoRigMatches(rig,scene)&&GetTickCount64()-rig.locatedAt<150;
  trace.event.epoch=rig.epoch;trace.event.object=scene.controller;trace.event.related=scene.controllerHandle;trace.event.flags=unsigned(run)|(unsigned(rig.cinema)<<5);
@@ -620,7 +645,7 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  if(run){
   thief::NativeCameraBlock source;source.bytes=before.bytes;
   XrPosef preparedHead=rig.head;
-  bool poseMatched=rig.cinema||preparedCameraTracking(before.params,before.frame,before.camera,rig.head.position,preparedHead);
+  bool poseMatched=rig.cinema||preparedCameraTracking(before.params,before.frame,before.camera,rig.head.position,rig.poseTime,preparedHead);
   static unsigned poseReports{};
   if(poseReports++<4){auto& a=preparedHead.orientation;auto& b=rig.head.orientation;float dot=std::abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
    logf("eye pose alignment frame=%llu preparedPoseMatched=%d angularDeltaDegrees=%.4f",before.frame,poseMatched,2*std::acos(std::min(dot,1.0f))*57.2957795f);
@@ -693,18 +718,18 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  // invocation invalidates it; no partial-eye state leaks across cinema.
  previousEyes->valid=false;
  struct Completion {
-  bool active{},verified{},fatal{},retry{},submissionDelayed{};
+  bool active{},verified{},fatal{},retry{},submissionDelayed{},retirementDelayed{};
   ~Completion(){
    if(!active)return;
    if(!finishDeferredNativeEyeGpu()){verified=false;fatal=true;retry=false;}
    finishNativeStereoFrame(verified);
    if(verified){missingColorAttempts=0;configurationRecoveryAllowed=false;}
    if(!fatal)return;
-   stereoEnabled=false;configurationRecoveryAllowed=retry&&!submissionDelayed;thief::clearStereoBridge();
+   stereoEnabled=false;configurationRecoveryAllowed=retry&&!submissionDelayed&&!retirementDelayed;thief::clearStereoBridge();
    logf("continuous stereo stopped: GPU completion or frame/binding validation failed; cinema fallback");
    if(retry&&missingColorAttempts.fetch_add(1)<3){
     cancelMissingRetry=false;retryMissingColor=true;
-    logf("stereo recoverable interruption reason=%s: retry pending native Present AND every capture completion; no partial pair published",submissionDelayed?"late native submission":"missing first-eye color");
+    logf("stereo recoverable interruption reason=%s: retry pending native Present AND every capture completion; no partial pair published",retirementDelayed?"late previous pair GPU":submissionDelayed?"late native submission":"missing first-eye color");
    }
   }
  } completion{captureOpened,false};
@@ -790,6 +815,11 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  if(!pairProbe)return;
  ULONG_PTR low{},high{};GetCurrentThreadStackLimits(&low,&high);uintptr_t stack=reinterpret_cast<uintptr_t>(&after);
  if(stack<low||stack>high||stack-low<256*1024){logf("pair reproduction refused: insufficient stack");return;}
+ // The previous pair's last eye may still run on the GPU (it overlapped this
+ // pair's first eye). Retire it before the same eye is recorded again.
+ // Nothing of this pair's second eye exists yet, so a GPU that is only late
+ // rearms stereo once every capture fence completes.
+ if(continuousMode&&!retireParkedNativeStereoPair()){completion.fatal=completion.retry=completion.retirementDelayed=true;logf("stereo pair stopped: previous pair GPU retirement failed");return;}
  // The native grenade arc owns only one draw's worth of mapped vertices.
  // Recycle it after first-eye retirement, including experimental GPU overlap.
  if(!thief::GrenadeArcBuffers::prepareReplay()){completion.fatal=true;logf("stereo pair stopped: grenade arc buffer retirement failed");return;}
@@ -808,7 +838,10 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
  visibilityPass.next();
  thief::ShadowDrawAudit::begin(before.frame,secondEye);
  if(trackDeferredPose)thief::DeferredPoseEye::poses.replay(thief::DeferredPoseEye::recordsFor(before.params));
+ sharedShadowEye.store(sharedShadowsReady&&continuousMode,std::memory_order_relaxed);
  hook->call<void>(manager,a2,a3,a4,&secondOutput);
+ sharedShadowEye.store(false,std::memory_order_relaxed);
+ if(sharedShadowsReady){static unsigned reports{};if(++reports<=3||reports%3600==0)logf("stereo shared eye shadows frame=%llu pairs=%u skippedJobs=%u; second eye reuses first-eye shadow maps",before.frame,reports,sharedShadowSkips.load());}
  if(retireTowerGeometry)thief::TowerGeometryEye::endRecording();
  if(trackDeferredPose)thief::DeferredPoseEye::poses.endEye();
  thief::ShadowDrawAudit::end();
@@ -827,7 +860,9 @@ void render(void* manager,void* a2,void* a3,void* a4,uint32_t* output){
   uint64_t remaining{};
   if(thief::readField(counter+0x30,remaining)&&remaining==0&&replacePointer(rayManager+0x4d6b8,counter,0))reinterpret_cast<void(*)(void*)>(base+thief::gameRva(0x14dfe20,0x15b4200))(reinterpret_cast<void*>(counter));
  }
- bool secondSubmissionDelayed{};bool gpuDone=completeNativeEyeGpu(false,nullptr,&secondSubmissionDelayed);
+ // With eye overlap, the last eye retires on publication instead of stalling
+ // this render thread; tower replay still needs its GPU completion here.
+ bool secondSubmissionDelayed{};bool gpuDone=completeNativeEyeGpu(false,nullptr,&secondSubmissionDelayed,nullptr,deferFirst&&!retireTowerGeometry);
  if(retireTowerGeometry)thief::TowerGeometryEye::retire(gpuDone);
  trace.event.reason=9;
  bool captured=endNativeEyeSample(),restored=secondBinding.restore(true);
@@ -946,6 +981,7 @@ void installRendererPathProbe(){
   if(pairProbe)logf("stereo tower GPU snapshot installed=%d",thief::TowerGeometryEye::install(base));
   if(pairProbe)thief::ShadowComparison::install(base);
   if(pairProbe)logf("stereo shared water property guard installed=%d; comparison build, native simulation is not replayed",installWaterPropertiesOnce(base));
+  if(pairProbe){sharedShadowsReady=installSharedEyeShadows(base);logf("stereo shared eye shadows installed=%d",sharedShadowsReady);}
  }else if(pairProbe&&!installWaterPropertiesOnce(base)){
   logf("TLL native stereo refused: water scheduling contract");return;
  }

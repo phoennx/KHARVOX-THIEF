@@ -5,6 +5,7 @@
 #include "transport_hotkey.hpp"
 #include "diagnostic_input.hpp"
 #include "controller_tracking.hpp"
+#include "hand_prediction.hpp"
 #include "first_person.hpp"
 #include "locomotion/cinema_policy.hpp"
 #include "contracts.hpp"
@@ -23,6 +24,7 @@
 #include "render_probe.hpp"
 #include "stereo_bridge.hpp"
 #include "frame_generation.hpp"
+#include "display_pacing.hpp"
 #include "framegen/real_frame_submission.hpp"
 #include "xr_frame_policy.hpp"
 #include "xr_layer_compat.hpp"
@@ -304,7 +306,7 @@ void Transport::run() {
     logf("XR active runtime=%s version=%llu",properties.runtimeName,properties.runtimeVersion);
     pimaxRuntime=std::strstr(properties.runtimeName,"Pimax")!=nullptr;
     thief::deliberateArmJump=pimaxRuntime||std::strstr(properties.runtimeName,"VirtualDesktop")||std::strstr(properties.runtimeName,"Virtual Desktop");
-    runtimePacesCompletedFrames=thief::xrRuntimePacesCompletedFrames(properties.runtimeName,externalFrameLoop);
+    runtimePacesCompletedFrames=thief::xrRuntimePacesCompletedFrames(properties.runtimeName,externalFrameLoop,thief::frameGenerationRequested());
    }
   }
   XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XrSystemId system{};
@@ -329,7 +331,7 @@ void Transport::run() {
    if(hosted&&thief::alphaFlag("THIEF_CINEMA_NATIVE_XBOX",false))thief::enableCinemaXbox();
    if(frameController)thief::attachCinemaGamepad(xr.get,instance,session);
   }
-  if(!thief::cinemaGame()&&handsFlag[0]==L'1'){handsAttached=thief::hands::attach(xr.get,instance,session,local,touchPlus,touchPro);logf("THIEF controller tracking attached=%d alphaInput=%d",handsAttached,thief::alphaEnabled());}
+  if(!thief::cinemaGame()&&handsFlag[0]==L'1'){handsAttached=thief::hands::attach(thief::handForecastLoader(xr.get),instance,session,local,touchPlus,touchPro);logf("THIEF controller tracking attached=%d alphaInput=%d",handsAttached,thief::alphaEnabled());}
   uint32_t count{};xrcheck(xr.xrEnumerateSwapchainFormats(session,0,&count,nullptr),"format count");std::vector<int64_t> formats(count);xrcheck(xr.xrEnumerateSwapchainFormats(session,count,&count,formats.data()),"formats");
   for(auto f:formats)logf("XR supported format=%lld",f);
   const auto colorPlan=thief::xrSdrColorPlan(format,formats);
@@ -396,7 +398,7 @@ void Transport::run() {
   logf("XR Debug Hotkeys=%d; F4 overlay/F9 recenter always enabled; F10=%s",debugHotkeysEnabled(),debugHotkeysEnabled()?"diagnostic stop (foreground game; restart required)":"ignored by mod, available for external overlays");
   thief::beginVrPresence();
   logf("XR frame policy externalOFXR=%d: complete pre-visible synchronization; external bridge closes every frame, native route fresh images only",externalFrameLoop);
-  logf("XR wall-clock pacing guard=%s; completed Meta/OFXR frames use xrWaitFrame directly",runtimePacesCompletedFrames?"discard retries only":"all frames (VDXR/unknown runtime)");
+  logf("XR wall-clock pacing guard=%s; completed Meta/VDXR/OFXR frames use xrWaitFrame directly",runtimePacesCompletedFrames?"discard retries only":"all frames (FrameGen on VDXR/unknown runtime)");
   logf("XR phase pacing: intended deadlines, bounded1ms/10%% lateness correction; long stalls rebase, Meta completed frames bypass; CPU submission intervals logged separately");
   while(!disabled) {
    if(loadingRoom.valid()&&loadingRoom.wait_for(std::chrono::seconds(0))==std::future_status::ready){
@@ -428,8 +430,8 @@ void Transport::run() {
     }ev={XR_TYPE_EVENT_DATA_BUFFER};
    }
    if(!running){thief::clearMenuPointer();Sleep(20);continue;}
-   // VDXR needs the bound across fresh/discard transitions. Meta's successful
-   // frames are already paced by WaitFrame; only abandoned frames need a guard.
+   // Successful Meta and Virtual Desktop frames are already paced by WaitFrame;
+   // only abandoned frames need a guard there.
    const auto guardStart=thief::performanceTick();
    {
     const auto remaining=phaseGuard.delay(thief::performanceMs(guardStart),thief::performanceMs(previousLoopStart),retryPeriodMs,
@@ -458,34 +460,49 @@ void Transport::run() {
     logf("XR pacing reference=%.3f Hz source=%s appCadence=%.3f Hz; FG producer cap=%.3f real pairs/s",1e9/pacingPeriod,displayCadence.reportedPeriod?"display-rate query/event":"fastest observed (estimate)",1e9/fs.predictedDisplayPeriod,5e8/pacingPeriod);lastPacingPeriod=pacingPeriod;
    }
    if(spaceChangeTime&&fs.predictedDisplayTime>=spaceChangeTime){spaceChangeTime=0;anchored=false;trackingReadySince=0;thief::recenterFirstPerson();}
-   XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&head);
+   // Without FG the producer starts at most one pair per frame, after this
+   // frame's pose; that pair is shown next frame (see completedStereoPair below).
+   // Gameplay head, hands and eyes are therefore predicted for that next display
+   // time. Layers placed directly in this frame keep its own head pose.
+   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
+   static const bool nextFramePose=thief::alphaFlag("THIEF_NEXT_FRAME_POSE",true);
+   const auto poseScene=thief::observeScene();
+   const bool leadPose=nextFramePose&&nativeRealPacing&&thief::stereoScene(poseScene)&&!thief::stereoCinemaScene(poseScene)&&nativeStereoPresentationRequested();
+   const XrTime poseTime=thief::xrPoseTime(fs.predictedDisplayTime,pacingPeriod,leadPose);
+   static bool leadReported{};if(leadPose&&!leadReported){leadReported=true;logf("XR gameplay poses predicted %.3f ms ahead, for the frame that shows the pair",double(poseTime-fs.predictedDisplayTime)/1e6);}
+   XrSpaceLocation renderHead{XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,poseTime,&renderHead);
+   XrSpaceLocation head=renderHead;
+   if(leadPose){head={XR_TYPE_SPACE_LOCATION};xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&head);}
    const auto validMask=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-   if(handsAttached)thief::hands::sync(fs.predictedDisplayTime,focused,(head.locationFlags&validMask)==validMask?&head.pose:nullptr);
+   if(handsAttached)thief::hands::sync(poseTime,focused,(renderHead.locationFlags&validMask)==validMask?&renderHead.pose:nullptr);
    if(hosted)thief::updateHostedCinemaPad(thief::roomClient::tracking,focused);
    if(thief::cinemaGame())thief::syncCinemaGamepad(focused);
-   thief::updateVrPresence(focused,visible&&fs.shouldRender,(head.locationFlags&validMask)==validMask,head.pose,circle::motor::hands::latest());
+   thief::updateVrPresence(focused,visible&&fs.shouldRender,(renderHead.locationFlags&validMask)==validMask,renderHead.pose,circle::motor::hands::latest(),
+    handsAttached?thief::locateHandForecast(local,poseTime,pacingPeriod):thief::HandForecast{});
    // OpenXR VISIBLE permits rendering without input focus (e.g. SteamVR's
    // dashboard). Keep the view alive; controller actions above still use focused.
    const bool trackingActive=visible;
-   updateCameraTracking(head.pose,trackingActive&&fs.shouldRender&&(head.locationFlags&validMask)==validMask);
-   XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=fs.predictedDisplayTime;locate.space=local;
+   updateCameraTracking(renderHead.pose,trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask);
+   XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=poseTime;locate.space=local;
    XrViewState viewState{XR_TYPE_VIEW_STATE};XrView eyeViews[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t eyeCount{};
    auto located=xr.xrLocateViews(session,&locate,&viewState,2,&eyeCount,eyeViews);
    constexpr auto eyeMask=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-   thief::updateStereoRig(eyeViews,head.pose,fs.predictedDisplayTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(head.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
+   // The rig keeps this frame's display time: it orders pairs, not poses.
+   thief::updateStereoRig(eyeViews,renderHead.pose,fs.predictedDisplayTime,poseTime,XR_SUCCEEDED(located)&&eyeCount==2&&trackingActive&&fs.shouldRender&&(renderHead.locationFlags&validMask)==validMask&&(viewState.viewStateFlags&eyeMask)==eyeMask,cinemaWidth);
+   thief::stereoProducerTick(nativeRealPacing&&trackingActive&&fs.shouldRender,double(pacingPeriod)/1e6);
    // XR calls remain on their owner thread. Re-locate while waiting rather
    // than freezing the producer's tracking for the whole image wait. Action
    // sync remains once per application frame, so button edges are not repeated.
    auto refreshTracking=[&]{
     XrSpaceLocation h{XR_TYPE_SPACE_LOCATION};
-    const auto hr=xr.xrLocateSpace(view,local,fs.predictedDisplayTime,&h);
+    const auto hr=xr.xrLocateSpace(view,local,poseTime,&h);
     XrViewState vs{XR_TYPE_VIEW_STATE};XrView eyes[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t count{};
     const auto vr=xr.xrLocateViews(session,&locate,&vs,2,&count,eyes);
     const bool valid=XR_SUCCEEDED(hr)&&XR_SUCCEEDED(vr)&&count==2&&trackingActive&&fs.shouldRender&&
      (h.locationFlags&validMask)==validMask&&(vs.viewStateFlags&eyeMask)==eyeMask;
     updateCameraTracking(h.pose,valid);
-    thief::updateStereoRig(eyes,h.pose,fs.predictedDisplayTime,valid,cinemaWidth);
-    if(valid){head=h;viewState=vs;eyeCount=count;located=vr;eyeViews[0]=eyes[0];eyeViews[1]=eyes[1];}
+    thief::updateStereoRig(eyes,h.pose,fs.predictedDisplayTime,poseTime,valid,cinemaWidth);
+    if(valid){if(!leadPose)head=h;viewState=vs;eyeCount=count;located=vr;eyeViews[0]=eyes[0];eyeViews[1]=eyes[1];}
    };
    bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;if(f9&&!f9Down)thief::recenterFirstPerson();f9Down=f9;
    if(anchorSerial!=thief::firstPersonRecenterSerial()){anchorSerial=thief::firstPersonRecenterSerial();anchored=false;}
@@ -504,7 +521,9 @@ void Transport::run() {
    const unsigned traceRoute=routeScene.loading?6:routeScene.kind==thief::NativeScene::Paused?5:routeScene.mainMenu?3:routeScene.puzzle?4:routeScene.kind==thief::NativeScene::Cutscene?2:routeScene.kind==thief::NativeScene::GameplayCandidate?1:0;
    sceneEvent.reason=traceRoute;sceneEvent.value={double(routeScene.generation),double(routeScene.controllerGeneration),double(routeScene.loadingPhase),routeScene.dt,double(routeScene.manager)};
    thief::cinemaTraceScene(traceRoute,sceneEvent);
-   auto pair=fs.shouldRender?thief::completedStereoPair():nullptr;
+   if(fs.shouldRender)pollNativeColorCapture(false);
+   const XrTime renderedBefore=nativeRealPacing?fs.predictedDisplayTime:0;
+   auto pair=fs.shouldRender?thief::completedStereoPair(renderedBefore):nullptr;
    stall.phase("framegen-select");
    bool wantsCinema=!thief::stereoScene(routeScene)||!nativeStereoPresentationRequested();
    pair=frameGenerator->select(pair,!wantsCinema&&trackingActive&&fs.shouldRender,pacingPeriod);
@@ -518,7 +537,6 @@ void Transport::run() {
    LARGE_INTEGER displayQpc{};
    const bool mappedDeadline=displayToQpc&&XR_SUCCEEDED(displayToQpc(instance,fs.predictedDisplayTime,&displayQpc));
    const double displayMs=mappedDeadline?thief::performanceMs(displayQpc.QuadPart):0;
-   const bool nativeRealPacing=!externalFrameLoop&&!thief::frameGenerationRequested();
    // Built-in FG uses the same display deadline, but NEVER the real-image
    // repeat fallback. Expiry does not acknowledge a generated image or its
    // pinned endpoint: select offers that exact output again next XR frame.
@@ -542,7 +560,8 @@ void Transport::run() {
      thief::CinemaEvent e;e.kind=thief::CinemaEventKind::WaitInvalidated;e.epoch=waitingRig.epoch;e.related=awaitedEpoch;e.reason=!waitingRig.valid?1:waitingRig.epoch!=awaitedEpoch?2:3;e.value[0]=double(GetTickCount64()-freshWaitStart);thief::cinemaTrace(e);
      pair.reset();break;
     }
-    pair=frameGenerator->select(thief::completedStereoPair(),true,pacingPeriod);
+    pollNativeColorCapture(false);
+    pair=frameGenerator->select(thief::completedStereoPair(renderedBefore),true,pacingPeriod);
    }
    // Refresh the route after waiting: pause/quality changes can happen while
    // the producer is busy. A retired pair must not keep the cinema path closed.
@@ -744,6 +763,7 @@ void Transport::run() {
     const double elapsed=thief::performanceMs(loopMarks[0]-loopTiming.since);
     logf("XR cadence loopHz=%.3f displayHz=%.3f predictedHz=%.3f guard=%.3f prefetch=%.3f ms; runtimePacesCompletedFrames=%d",elapsed>0?(n-1)*1000/elapsed:0,1e9/pacingPeriod,1e9/fs.predictedDisplayPeriod,loopTiming.guardMs/n,loopTiming.prefetchMs/n,runtimePacesCompletedFrames);
     const auto percentiles=outputTiming.percentiles();const auto& real=outputTiming.real;const auto& generated=outputTiming.generated;
+    logf("XR output late=%u of %u (over 1.5 refresh)",outputTiming.late(pacingPeriod/1e6*1.5),outputTiming.samples);
     logf("XR output intervals samples=%u overflow=%u p50=%.3f p95=%.3f p99=%.3f ms; beforeReal=(n%u mean%.3f min%.3f max%.3f) beforeGenerated=(n%u mean%.3f min%.3f max%.3f); guardWakeLateMean=%.3f peak=%.3f rebases=%u; CPU successful EndFrame spacing, not headset scanout",outputTiming.samples,outputTiming.overflow,percentiles[0],percentiles[1],percentiles[2],real.count,real.mean(),real.minimum,real.maximum,generated.count,generated.mean(),generated.minimum,generated.maximum,loopTiming.guardLateMs/n,loopTiming.guardLatePeak,loopTiming.rebases);
     outputTiming.clearWindow();
     loopTiming={};

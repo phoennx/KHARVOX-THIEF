@@ -23,13 +23,13 @@ int main(int argc,char** argv){
  put(submesh,0,uint32_t(6));put(submesh,bodyLayout.count,6u);put(submesh,bodyLayout.owner,ownerMesh);put(submesh,bodyLayout.descriptor,descriptor);
  auto state=std::make_shared<Profile>();state->handle=reinterpret_cast<uintptr_t>(handle.data());state->generation=17;state->mesh=reinterpret_cast<uintptr_t>(mesh.data());
  auto p=std::make_shared<Part>();p->supported=true;p->originalCount=6;p->mesh=ownerMesh;p->descriptor=descriptor;p->records=records;p->slot=reinterpret_cast<uintptr_t>(slot.data());p->drawable=reinterpret_cast<uintptr_t>(drawable.data());
- state->parts.emplace(reinterpret_cast<uintptr_t>(submesh.data()),p);profile.store(state);
+ state->parts.emplace(reinterpret_cast<uintptr_t>(submesh.data()),p);publish(state);
  D3D12_INDEX_BUFFER_VIEW view{0x12340000,12,DXGI_FORMAT_R16_UINT};imageBase=0x100000;
  // Real call-frame locations recovered from the shipped executable. RBX
  // is deliberately invalid as an index-view source: the R026 bug must fail.
  auto relocated=actor;
  for(bool batched:{false,true}){
-  put(handle,8,reinterpret_cast<uintptr_t>(actor.data()));profile.store(state);
+  put(handle,8,reinterpret_cast<uintptr_t>(actor.data()));publish(state);
   put(slowFrame,0x38,view);put(arguments,0xa0,view);
   put(arguments,0x68,imageBase+bodyLayout.batchCaller);put(arguments,0x88,reinterpret_cast<uintptr_t>(submesh.data()));
   safetyhook::Context c{};c.r12=reinterpret_cast<uintptr_t>(submesh.data());c.rdx=6;c.r8=1;c.rsp=reinterpret_cast<uintptr_t>(arguments.data());c.rbp=reinterpret_cast<uintptr_t>(slowFrame.data());c.rbx=0xdeadc0de;c.rip=99;
@@ -51,7 +51,7 @@ int main(int argc,char** argv){
   put(handle,8,reinterpret_cast<uintptr_t>(relocated.data()));run();assert(c.rip==resume);
   clearBodyVisibility();c.rip=99;run();assert(c.rip==99);
  }
- installed=true;profile.store(state);
+ installed=true;publish(state);
  prepareBodyVisibility(reinterpret_cast<uintptr_t>(relocated.data()),state->handle,17,state->mesh);
  assert(profile.load()==state); // Incomplete animation streaming, same owner.
  prepareBodyVisibility(reinterpret_cast<uintptr_t>(relocated.data()),state->handle,18,state->mesh);
@@ -60,7 +60,7 @@ int main(int argc,char** argv){
  std::array<uintptr_t,14> vtable{};vtable[13]=reinterpret_cast<uintptr_t>(&nativeDraw);auto* object=vtable.data();
  for(bool batch:{false,true}){
   BodyDrawHookFixture fixture(batch,imageBase+bodyLayout.batchCaller,batch?drawBatched:draw);
-  profile.store(state);nativeCalls=0;
+  publish(state);nativeCalls=0;
   for(unsigned i=0;i<128;++i)assert(fixture.run(reinterpret_cast<uintptr_t>(submesh.data()),&object,&view)==0x12345678);
   assert(nativeCalls==0); // Empty mask skips only the GPU call, not the epilogue.
   clearBodyVisibility();assert(fixture.run(reinterpret_cast<uintptr_t>(submesh.data()),&object,&view)==0x12345678);
