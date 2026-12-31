@@ -52,5 +52,9 @@ int main(){try{
  clip=loadPickedClip(30,4,10);check(clip.clip==30&&clip.reserve==0,"a picked gun is always loaded");
  clip=loadPickedClip(30,30,10);check(clip.clip==30&&clip.reserve==10,"a full gun is left alone");
  clip=loadPickedClip(0,4,10);check(clip.clip==4&&clip.reserve==10,"unknown capacity is left alone");
+ check(!thrownDue(3999,1000,0)&&thrownDue(4000,1000,0),"a thrown gun returns by itself after three seconds");
+ check(thrownDue(1200,1000,1200)&&thrownRecalled(1200,1000,1200),"reaching for a thrown gun calls it back at once");
+ check(!thrownDue(1200,1000,990),"a reach before the throw does not count");
+ check(!thrownDue(3000,1000,1200)&&!thrownRecalled(4000,1000,1200),"an old reach neither calls nor draws the gun");
  puts("weapon grab check passed");return 0;
 }catch(const std::exception& e){fprintf(stderr,"FAILED: %s\n",e.what());return 1;}}

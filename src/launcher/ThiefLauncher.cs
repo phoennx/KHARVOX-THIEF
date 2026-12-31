@@ -161,7 +161,7 @@ sealed class Launcher : Window {
         Bool(input,"distance_grab","Distance weapon grab",
             "Hold your empty weapon hand over a gun lying nearby, or point at it, and squeeze the grip: the gun comes to your hand. A light vibration tells you a gun is in reach. Needs Hold grip to keep weapon.");
         Bool(input,"weapon_throw","Throw released weapons",
-            "A gun you let go falls or flies with the motion of your hand, then returns to its holster after three seconds. Let go at a holster to stow it at once. Needs Hold grip to keep weapon and Distance weapon grab.");
+            "A gun you let go falls or flies with the motion of your hand, then returns to its holster after three seconds. Grab at the empty holster to call it back at once. Let go at a holster to stow it at once. Needs Hold grip to keep weapon and Distance weapon grab.");
         Bool(input,"fast_weapon_switch","Fast weapon switch",
             "Speeds up stick weapon changes and shoulder or hip draws in A Thief’s End.");
         Bool(input,"original_gun_accuracy","Original Gun Accuracy",
