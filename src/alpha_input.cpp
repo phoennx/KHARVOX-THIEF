@@ -868,7 +868,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   if(swapHands)mapLeftHandInput(sample,alphaSettings().leftLayout);
   holdGripOnFoot=alphaSettings().holdGripWeapons&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&
    actor.body!=BodyContext::Vehicle&&actor.body!=BodyContext::MountedWeapon;
-  // A held grip counts as armed: B during a draw is a reload, not a jump.
+  // A held grip counts as armed, so B during a draw still reloads.
   const bool canReload=holdGripOnFoot&&armed&&(physicalGrip(sample.hands[0])||physicalGrip(sample.hands[1])||
    heavyWeaponState(actor.state)||controllerWeaponStartup(actor).equipped());
   holdButtons=holdLayout.apply(sample,holdGripOnFoot,canReload);

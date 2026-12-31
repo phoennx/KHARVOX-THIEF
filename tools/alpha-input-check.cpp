@@ -2315,15 +2315,17 @@ int main(int argc,char** argv){try{
   raw.hands[0].upper=false;raw.hands[1].upper=true;
   auto off=raw;require(!layout.apply(off,false,true).reload&&off.hands[1].upper&&off.hands[1].stick.y==.9f,"disabled layout leaves input untouched");
   auto again=raw;require(!layout.apply(again,true,true).reload,"re-enabled layout needs B released first");
-  // Boarding the seaplane: a native jump prompt, shown as B, while swimming.
+  // Only the stick jumps, with or without a gun, also in the water.
   raw.hands[1].upper=false;step();raw.hands[1].upper=true;m=step();
   require(buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"B reloads the gun in hand");
   canReload=false;route=InputRoute::Gameplay;m=step();
   require(buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"held reload never becomes a jump in the water");
   raw.hands[1].upper=false;m=step();raw.hands[1].upper=true;raw.hands[1].squeeze=raw.hands[1].squeezeForce=1;m=step();
-  require(!buttons.reload&&(m.pad.wButtons&XINPUT_GAMEPAD_A)&&m.valid,"B answers the native jump prompt without a gun to reload, even with a grip held");
+  require(!buttons.reload&&!(m.pad.wButtons&XINPUT_GAMEPAD_A),"B neither jumps nor reloads without a gun in hand");
+  raw.hands[1].stick={};step();raw.hands[1].stick={0,.9f};m=step();
+  require(!buttons.reload&&(m.pad.wButtons&XINPUT_GAMEPAD_A),"stick up jumps without a gun, even with B and a grip held");raw.hands[1].stick={};step();
   canReload=true;route=InputRoute::Combat;m=step();
-  require(!buttons.reload,"held jump never becomes a reload");
+  require(!buttons.reload,"a held B never becomes a reload");
   // Prompts name the controls this layout really uses, and only on foot.
   ControllerPromptContext c{InputRoute::Combat,{profile,profile},true};c.holdGrip=true;c.meleeHintEpoch=0x1fff;
   c=unpackControllerPromptContext(packControllerPromptContext(c,100),100);
