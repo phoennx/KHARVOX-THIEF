@@ -347,6 +347,22 @@ int main(){try{
  require(ceiling.update(child,move,true,blocked),"standing native sweep can discover the initial tunnel");
  require(!ceiling.update(child,".?AVFreeRope@Player@@",false,pending),"rope keeps its native posture");
  require(!ceiling.update(child,move,true,pending),"old tunnel does not constrain a traversal return");
+ // Walking under rocks from a ledge: the ordinary profile never crouches
+ // by itself, so the standing collision keeps the actor in the level.
+ {
+  CrouchHeadroom roof;constexpr auto edge=".?AVEdge@Player@@";
+  const FreeCrouchClearance rock{false,true,true,true,1};
+  roof.update(child,script,true,clear);
+  roof.update(child,edge,true,clear);
+  require(!roof.sweeps(child,pending),"leaving a ledge starts no ceiling sweep");
+  require(!roof.update(child,move,true,rock),"walking under a rock never forces a crouch");
+  require(roof.update(child,crouch,true,rock),"a manual crouch under the rock is still held");
+  require(roof.update(child,move,true,pending)&&roof.sweeps(child,pending),"a held ceiling keeps sweeping until clear");
+  require(!roof.update(child,move,true,clear)&&!roof.sweeps(child,pending),"clear space returns to the native rule");
+  auto authored=rock;authored.profileCrouchEnabled=true;
+  require(roof.sweeps(child,authored)&&roof.update(child,move,true,authored),"authored crouch areas still lower the actor");
+  require(roof.sweeps({child.handle,9},pending)&&roof.update({child.handle,9},move,true,rock),"a load under a ceiling still crouches");
+ }
  // R022 regression: leave was correctly blocked, but the getter returned0
  // without A, skipping native Crouch::Update's cef360 locomotion dispatch.
  // Reproduce cinematic reset, automatic entry, releases/toggles, async gaps
