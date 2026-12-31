@@ -1225,10 +1225,10 @@ int main(int argc,char** argv){try{
    const auto turn=Quat::fromAxisAngle({0,1,0},yaw);const float m=left?-1.f:1.f;
    ShoulderGrabs shoulder;auto s=neutral(hands::Profile::Touch);s.headTracked=true;
    s.head={{turn.x,turn.y,turn.z,turn.w},{1,1.65f,2}};
-   MappedMotion mapped;mapped.handsReady={true,true};uint64_t now=1000;bool open=true;
+   MappedMotion mapped;mapped.handsReady={true,true};uint64_t now=1000;bool open=true,aimed=false;
    auto place=[&](float side,float up,float behind){const auto v=rotate(turn,{side*m,up,behind});s.hands[1].grip.position={1+v.x,1.65f+v.y,2+v.z};};
    auto step=[&](bool grip,uint64_t ms=11){now+=ms;s.tick=now;mapped.grips[1]=grip;
-    return shoulder.update(s,mapped,testActor,true,now,false,left,true,true,open);};
+    return shoulder.update(s,mapped,testActor,true,now,false,left,true,true,open,aimed);};
    auto grab=[&](float side,float up,float behind){step(false);place(side,up,behind);return step(true);};
    auto r=grab(.2f,-.78f,.02f);require(r.pressed==2&&r.hip&&!r.overlap,"empty hand draws at a real hip height");
    r=grab(.2f,-.6f,.25f);require(r.pressed==2&&r.hip,"hip stays reachable while the head leans forward");
@@ -1242,7 +1242,9 @@ int main(int argc,char** argv){try{
    grab(.2f,-.4f,-.45f);place(.2f,-.6f,0);require(!step(true,450).pressed&&!step(true).pressed,"old grip never draws");
    grab(.2f,-.4f,-.45f);open=false;step(true);open=true;place(.2f,-.6f,0);require(!step(true).pressed,"a gun taken meanwhile cancels the early grip");
    grab(.2f,-.4f,-.45f);mapped.grips[0]=true;step(true);mapped.grips[0]=false;place(.2f,-.6f,0);require(!step(true).pressed,"melee chord cancels the early grip");
-   open=false;require(!grab(.2f,-.78f,.02f).pressed,"armed or aiming at a loose gun keeps the original holsters");
+   open=false;require(!grab(.2f,-.78f,.02f).pressed,"an armed hand keeps the original holsters");
+   open=aimed=true;require(grab(.2f,-.7f,.02f).pressed==2,"a loose gun nearby does not hide the hip holster");
+   require(!grab(.2f,-.7f,-.26f).pressed,"at the holster edge the aimed gun wins");place(.2f,-.6f,0);require(!step(true).pressed,"the grip that took the gun does not draw");
   }
   puts("Shoulder grabs: Quest/Index edges, reach/yaw, no held/focus/tracking replay, fire/melee priority, unassigned left side passed (offline).");return 0;
  }

@@ -10,7 +10,9 @@ namespace thief {
 // and squeeze the grip. World units are metres times the world scale; native
 // poses face +Z.
 struct WeaponGrabView {circlevr::Pose eye,hand;float scale{1};};
-constexpr float weaponGrabReachMetres=2.f,weaponGrabTouchMetres=.35f;
+constexpr float weaponGrabReachMetres=3.f,weaponGrabTouchMetres=.5f;
+// Half angles around the controller's direction, and around the hand seen from the eyes.
+constexpr float weaponGrabPointDegrees=25.f,weaponGrabCoverDegrees=15.f;
 // Lower is better, negative is out of reach. The controller's direction decides;
 // a weapon the hand only covers, as seen from the eyes, counts when none is pointed at.
 inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool current){
@@ -27,8 +29,8 @@ inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool 
  const float pointed=degrees(rotate(v.hand.orientation,{0,0,1}),normalize(toWeapon));
  // The held target keeps a wider cone, so a trembling hand does not lose it.
  const float slack=current?1.4f:1.f;
- if(pointed<=15*slack)return pointed/(15*slack)+distance*.02f;
- return covered<=9*slack?2+covered/(9*slack)+distance*.02f:-1;
+ if(pointed<=weaponGrabPointDegrees*slack)return pointed/(weaponGrabPointDegrees*slack)+distance*.02f;
+ return covered<=weaponGrabCoverDegrees*slack?2+covered/(weaponGrabCoverDegrees*slack)+distance*.02f:-1;
 }
 inline float weaponGrabFlightSeconds(float metres){return std::clamp(.08f+.04f*metres,.08f,.22f);}
 // Accelerates toward the hand, wherever the hand is now, and turns into it.

@@ -10,7 +10,9 @@ int main(){try{
  const auto score=[&](Vec3 at,bool current=false){return weaponGrabScore(v,at,current);};
  check(score({0,0,1.7f})>=0,"hand covers a gun on the floor");
  check(score({0,1.3f,2.2f})>=0,"controller points at a gun");
- check(score({0,1.3f,2.6f})<0,"beyond reach");
+ check(score({0,1.3f,3.3f})>=0,"reaches almost three metres");
+ check(score({0,1.3f,3.6f})<0,"beyond reach");
+ check(score({.7f,1.3f,2.2f})>=0,"pointing roughly at a gun is enough");
  check(score({1.5f,0,1.7f})<0,"gun beside the hand");
  check(score({0,1.3f,-2})<0,"gun behind the player");
  check(score({0,1.1f,.4f})>=0,"touching the gun");
@@ -18,7 +20,7 @@ int main(){try{
  check(score({0,1.3f,1.7f})<score({0,0,1.7f}),"a pointed gun beats a covered one");
  check(score({0,1.3f,2.2f})<score({.3f,1.3f,1.7f})&&score({.3f,1.3f,1.7f})>0,"direction beats distance");
  check(circlevr::length(weaponGrabCurve({1,0,0},{5,5,5},{0,2,0},0)-Vec3{1,0,0})+circlevr::length(weaponGrabCurve({1,0,0},{5,5,5},{0,2,0},1)-Vec3{0,2,0})<.001f,"curve joins hand and gun");
- const Vec3 edge{.52f,1.3f,2.2f};
+ const Vec3 edge{1.f,1.3f,2.2f};
  check(score(edge)<0&&score(edge,true)>=0,"the current target is sticky");
  check(score({std::numeric_limits<float>::quiet_NaN(),0,1})<0,"invalid position");
  auto big=v;big.scale=2;big.eye.position=v.eye.position*2;big.hand.position=v.hand.position*2;
