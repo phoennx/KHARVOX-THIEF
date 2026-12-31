@@ -44,6 +44,47 @@ inline circlevr::Pose weaponGrabFlight(const circlevr::Pose& from,const circlevr
 inline circlevr::Vec3 weaponGrabCurve(circlevr::Vec3 hand,circlevr::Vec3 bend,circlevr::Vec3 weapon,float t){
  return hand*((1-t)*(1-t))+bend*(2*t*(1-t))+weapon*(t*t);
 }
+// Hand poses of the last moments, in native world units. A released gun keeps
+// the motion the hand had while it still held the gun.
+struct ThrowMotion {circlevr::Vec3 velocity{},spin{};};
+class ThrowHistory {
+ struct Sample {circlevr::Pose hand;uint64_t tick{};};
+ Sample samples[16]{};unsigned next{};
+public:
+ static constexpr uint64_t windowMs=70;
+ static constexpr float maxMetresPerSecond=12.f,maxRadiansPerSecond=20.f;
+ void add(const circlevr::Pose& hand,uint64_t tick){
+  const auto last=samples[(next+15)%16].tick;
+  if(tick<last||tick-last>100)*this={};
+  else if(tick-last<5)return; // the controller updates more than once per frame
+  samples[next]={hand,tick};next=(next+1)%16;
+ }
+ ThrowMotion release(uint64_t at,float scale)const{
+  using namespace circlevr;
+  const Sample *first{},*last{};
+  for(const auto& s:samples)if(s.tick&&s.tick<=at&&at-s.tick<=windowMs){
+   if(!first||s.tick<first->tick)first=&s;
+   if(!last||s.tick>last->tick)last=&s;
+  }
+  if(!first||last->tick-first->tick<15)return {};
+  const float seconds=float(last->tick-first->tick)*.001f;
+  ThrowMotion m{(last->hand.position-first->hand.position)*(1/seconds),{}};
+  auto turn=normalize(last->hand.orientation*conjugate(first->hand.orientation));
+  if(turn.w<0)turn={-turn.x,-turn.y,-turn.z,-turn.w};
+  const Vec3 axis{turn.x,turn.y,turn.z};const float s=length(axis);
+  if(s>1e-4f)m.spin=axis*(2*std::atan2(s,turn.w)/(s*seconds));
+  const auto limit=[](Vec3 v,float max){const float n=length(v);return !std::isfinite(n)?Vec3{}:n>max?v*(max/n):v;};
+  return {limit(m.velocity,maxMetresPerSecond*scale),limit(m.spin,maxRadiansPerSecond)};
+ }
+};
+// A picked gun comes loaded. Its own reserve fills the clip first; whatever is
+// missing is free, so a gun found with a few rounds is still ready to fire.
+struct LoadedClip {short clip{},reserve{};};
+inline LoadedClip loadPickedClip(int capacity,short clip,short reserve){
+ if(capacity<=0||capacity>=32768||clip<0||reserve<0||clip>=capacity)return {clip,reserve};
+ const int missing=capacity-clip;
+ return {short(capacity),short(reserve-std::min<int>(reserve,missing))};
+}
 // One pickup per squeeze. The squeeze must start on an empty hand.
 class WeaponGrabPress {
  bool armed{},reserved{};

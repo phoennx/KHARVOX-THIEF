@@ -120,7 +120,7 @@ using ActionBlocked=bool(*)(uintptr_t,uint32_t);
 ActionBlocked pitonActionBlocked{};
 WeaponRopeInput weaponRopeInput;
 safetyhook::InlineHook* boatAxisQuery{};
-struct WeaponCycleRequest {NativeObjectIdentity owner;uint64_t session{},epoch{},tick{};int target{-1};bool pending{},sent{},shoulder{};WeaponChoiceDelivery delivery;};
+struct WeaponCycleRequest {NativeObjectIdentity owner;uint64_t session{},epoch{},tick{};int target{-1};bool pending{},sent{},shoulder{};WeaponChoiceDelivery delivery;uint64_t thrownAt{};};
 std::mutex weaponCycleMutex;WeaponCycleRequest weaponCycle;
 std::atomic<bool> nativeWeaponDrawReady{};
 std::atomic<bool> shoulderHolsterReady{};
@@ -292,6 +292,12 @@ void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& s
   }else logf("ALPHA weapon choice skipped: unavailable inventory, transitional loadout or unverified holster action");
  }
 }
+// Weapon hand at its own holsters: letting go there stows the gun.
+bool overWeaponHolster(const NativePlayerSample& player,const hands::Snapshot& s){
+ const bool leftHanded=weaponHand(player.body)==0;const auto& hand=s.hands[1].grip.position;
+ return nearTrackingShoulder(s.head,hand,leftHanded?0:1,false,leftHanded)||
+  nearWeaponSideHolster(s.head,hand,leftHanded,alphaSettings().sameSideSidearm);
+}
 // Optional hold-grip weapons: releasing the grips stows the equipped gun through
 // the same native slot=-1 action as the shoulder holster gesture. Either grip
 // keeps it, so letting go with one hand of a two-handed hold never holsters.
@@ -300,11 +306,17 @@ void holsterOnGripRelease(GripReleaseHolster& release,const NativePlayerSample& 
   shoulderGrabContext(player.state)&&!heavyWeaponState(player.state)&&sample.focused&&sample.hands[1].tracked&&
   sample.tick&&now>=sample.tick&&now-sample.tick<=100;
  const auto loadout=eligible?controllerWeaponStartup(player):WeaponStartupSample{};
+ // A gun the game itself put in an open hand is stowed, never thrown.
+ static bool gripped{};
+ if(!loadout.equipped())gripped=false;
+ else if(held)gripped=true;
  if(!release.update(eligible&&loadout.equipped(),held,now))return;
+ const bool thrown=std::exchange(gripped,false)&&alphaSettings().weaponThrow&&!overWeaponHolster(player,sample);
  std::lock_guard lock(weaponCycleMutex);
  weaponCycle={playerIdentity(player),sample.session,sample.bindingsEpoch,now,-1,true,false,true};
  weaponCycle.delivery.holsterWeapon=loadout.weapon;
- logf("ALPHA weapon grip released: holster queued state=%s",player.state);
+ if(thrown)weaponCycle.thrownAt=now-GripReleaseHolster::releaseMs;
+ logf("ALPHA weapon grip released: %s queued state=%s",thrown?"throw":"holster",player.state);
 }
 // Optional distance grab: an empty weapon hand squeezed over a gun lying around
 // takes it. The whole squeeze is reserved, so it never also sends Interact.
@@ -1266,7 +1278,7 @@ bool processControllerWeaponChoice(const NativePlayerSample& p){
  // inventory/profile/action restrictions are retained; no slot/mode writes.
  const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
  delivering=true;
- const bool accepted=holster?(fast&&dispatchFastHolster(p,request.delivery.holsterWeapon))||
+ const bool accepted=holster?(fast&&(request.thrownAt?releaseHeldWeapon(p,request.delivery.holsterWeapon,request.thrownAt):dispatchFastHolster(p,request.delivery.holsterWeapon)))||
   reinterpret_cast<bool(*)(uintptr_t,int,bool,bool,bool)>(base+gameRva(0x1017700,0x10a28a0))(p.weapon,-1,false,false,false):
   fast?dispatchFastWeaponSwitch(p,request.target):
   reinterpret_cast<bool(*)(uintptr_t,int,bool)>(base+gameRva(0x1016a70,0x10a1c10))(p.weapon,request.target,true);

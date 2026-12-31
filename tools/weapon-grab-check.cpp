@@ -38,5 +38,19 @@ int main(){try{
  r=p.update(true,true,false);check(!r.pressed&&!r.consumed,"no gun: native grip action");
  check(!p.update(true,true,true).pressed,"sweeping a closed hand over a gun does nothing");
  p.update(false,false,true);check(!p.update(true,true,true).pressed,"squeeze must start on an empty hand");
+ ThrowHistory history;
+ for(int i=0;i<=10;++i)history.add({circlevr::Quat::fromAxisAngle({0,1,0},.05f*i),{0,1,.05f*i}},uint64_t(1000+i*10));
+ auto thrown=history.release(1100,1);
+ check(std::abs(thrown.velocity.z-5)<.05f&&std::abs(thrown.velocity.y)<.01f,"thrown gun keeps the hand's speed");
+ check(std::abs(thrown.spin.y-5)<.05f,"thrown gun keeps the hand's turn");
+ for(int i=1;i<=6;++i)history.add({{},{0,1,.5f}},uint64_t(1100+i*10));
+ check(std::abs(history.release(1100,1).velocity.z-5)<.05f,"slowing down after the release does not count");
+ check(circlevr::length(history.release(2000,1).velocity)==0,"no recent motion: the gun just falls");
+ ThrowHistory jump;jump.add({{},{0,0,0}},1000);jump.add({{},{0,0,90}},1020);
+ check(circlevr::length(jump.release(1020,1).velocity)<12.01f,"throw speed is bounded");
+ auto clip=loadPickedClip(30,4,100);check(clip.clip==30&&clip.reserve==74,"the reserve fills a picked gun");
+ clip=loadPickedClip(30,4,10);check(clip.clip==30&&clip.reserve==0,"a picked gun is always loaded");
+ clip=loadPickedClip(30,30,10);check(clip.clip==30&&clip.reserve==10,"a full gun is left alone");
+ clip=loadPickedClip(0,4,10);check(clip.clip==4&&clip.reserve==10,"unknown capacity is left alone");
  puts("weapon grab check passed");return 0;
 }catch(const std::exception& e){fprintf(stderr,"FAILED: %s\n",e.what());return 1;}}
