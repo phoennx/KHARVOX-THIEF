@@ -1221,6 +1221,29 @@ int main(int argc,char** argv){try{
    }
   }
   for(const char* state:{".?AVEdge@Player@@",".?AVFreeRope@Player@@",".?AVSwim@Player@@",".?AVMelee@Player@@",".?AVScript@Player@@",".?AVBoatDriving@Player@@",".?AVJump@Player@@"})require(!shoulderGrabContext(state),"contact/vehicle/paired action cannot acquire holster");
+  for(bool left:{false,true})for(float yaw:{-2.f,0.f,1.5f}){
+   const auto turn=Quat::fromAxisAngle({0,1,0},yaw);const float m=left?-1.f:1.f;
+   ShoulderGrabs shoulder;auto s=neutral(hands::Profile::Touch);s.headTracked=true;
+   s.head={{turn.x,turn.y,turn.z,turn.w},{1,1.65f,2}};
+   MappedMotion mapped;mapped.handsReady={true,true};uint64_t now=1000;bool open=true;
+   auto place=[&](float side,float up,float behind){const auto v=rotate(turn,{side*m,up,behind});s.hands[1].grip.position={1+v.x,1.65f+v.y,2+v.z};};
+   auto step=[&](bool grip,uint64_t ms=11){now+=ms;s.tick=now;mapped.grips[1]=grip;
+    return shoulder.update(s,mapped,testActor,true,now,false,left,true,true,open);};
+   auto grab=[&](float side,float up,float behind){step(false);place(side,up,behind);return step(true);};
+   auto r=grab(.2f,-.78f,.02f);require(r.pressed==2&&r.hip&&!r.overlap,"empty hand draws at a real hip height");
+   r=grab(.2f,-.6f,.25f);require(r.pressed==2&&r.hip,"hip stays reachable while the head leans forward");
+   r=grab(.2f,-.45f,.1f);require(r.pressed==2&&r.hip&&r.overlap,"waist belongs to the hip holster, with the shoulder as fallback");
+   r=grab(.2f,-.2f,.1f);require(r.pressed==2&&!r.hip,"shoulder keeps the long gun");
+   r=grab(.02f,-.05f,.2f);require(r.pressed==2&&!r.hip,"hand behind the neck reaches the long gun");
+   require(!grab(.2f,-.4f,-.45f).pressed&&!grab(.2f,-.1f,-.2f).pressed&&!grab(.2f,-1.1f,0).pressed,"front, face and floor stay free");
+   require(!grab(.2f,-.4f,-.45f).pressed,"early grip waits");place(.2f,-.6f,0);
+   r=step(true);require(r.pressed==2&&r.hip&&r.consumed[1],"early grip draws on arrival");
+   require(!step(true).pressed&&step(true).consumed[1],"early grip draws once");
+   grab(.2f,-.4f,-.45f);place(.2f,-.6f,0);require(!step(true,450).pressed&&!step(true).pressed,"old grip never draws");
+   grab(.2f,-.4f,-.45f);open=false;step(true);open=true;place(.2f,-.6f,0);require(!step(true).pressed,"a gun taken meanwhile cancels the early grip");
+   grab(.2f,-.4f,-.45f);mapped.grips[0]=true;step(true);mapped.grips[0]=false;place(.2f,-.6f,0);require(!step(true).pressed,"melee chord cancels the early grip");
+   open=false;require(!grab(.2f,-.78f,.02f).pressed,"armed or aiming at a loose gun keeps the original holsters");
+  }
   puts("Shoulder grabs: Quest/Index edges, reach/yaw, no held/focus/tracking replay, fire/melee priority, unassigned left side passed (offline).");return 0;
  }
  if(argc==2&&!strcmp(argv[1],"--portrait-inspection")){
