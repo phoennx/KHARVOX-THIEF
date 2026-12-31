@@ -180,9 +180,9 @@ FlightStep fly(const NativePlayerSample& p,Flight& flight){
 // A gun let go away from its holster. The native drop hands it to the physics
 // (gravity, walls, floor); the native pickup puts it back in its slot.
 constexpr uint64_t thrownMs=1000;
-struct Thrown {NativeObjectIdentity owner,weapon;int slot{-1};uint64_t tick{};} thrown;
-ThrowHistory throwHistory;uint64_t throwTick{};
-struct Slots {NativeObjectIdentity owner,weapon[2]{},own;} slots; // own: the last gun thrown, not a find
+struct Thrown {NativeObjectIdentity owner,weapon;int slot{-1};uint64_t tick{},asked{};} thrown;
+ThrowHistory throwHistory;
+struct Slots {NativeObjectIdentity owner,weapon[2]{},own;} slots; // own: the gun thrown or returned, not a find
 safetyhook::InlineHook* detachHook{};
 thread_local const ThrowMotion* throwing{};
 void detach(uintptr_t object,float delay,const float* velocity,const float* spin,bool a,bool b){
@@ -203,21 +203,37 @@ void loadNewSlots(const NativePlayerSample& p){
   if(known&&id.valid()&&id!=slots.own)loadPicked(resolve(id));
  }
 }
+// The native pickup, complete at once or an update later, fills the slot with a new
+// gun object, same ammo, and puts it in the empty hand.
+void stowReturned(const NativePlayerSample& p,uint64_t now){
+ constexpr uint64_t settleMs=500,refusedMs=1500;
+ const auto waited=now-thrown.asked;
+ const auto id=slotWeapon(p,thrown.slot);const bool back=resolve(id)!=0;
+ if(back)slots.own=id;
+ const auto loadout=controllerWeaponStartup(p);
+ const bool inHand=back&&loadout.equipped()&&loadout.weapon==id;
+ const bool stowed=inHand&&dispatchFastHolster(p,id);
+ if(!stowed&&waited<(back&&!inHand?settleMs:refusedMs))return;
+ if(!back&&resolve(thrown.weapon)){thrown.asked=0;return;} // refused: ask again
+ if(stowed)hands::requestHaptic(weaponHand(p.body),.2f,25);
+ logf("ALPHA thrown gun returned=%d after %llums pickup=%llums inHand=%d stowed=%d",back,static_cast<unsigned long long>(now-thrown.tick),static_cast<unsigned long long>(waited),inHand,stowed);
+ thrown={};
+}
 void returnThrown(const NativePlayerSample& p,NativeObjectIdentity flying,uint64_t now){
  if(!thrown.weapon.valid())return;
+ const bool same=thrown.owner==playerIdentity(p);
+ if(same&&thrown.asked){stowReturned(p,now);return;}
  const auto weapon=resolve(thrown.weapon);
  // Caught again, gone with its level, or its slot taken by another gun.
- if(thrown.owner!=playerIdentity(p)||!weapon||stored(p,thrown.weapon)||resolve(slotWeapon(p,thrown.slot))){
+ if(!same||!weapon||stored(p,thrown.weapon)||resolve(slotWeapon(p,thrown.slot))){
   logf("ALPHA thrown gun not returned present=%d stored=%d",weapon!=0,stored(p,thrown.weapon));thrown={};return;
  }
  if(now-thrown.tick<thrownMs||thrown.weapon==flying||!shoulderGrabContext(p.state)||nativeHandAction(p))return;
  const auto control=weaponInteract(weapon);
  if(!control||!available(control,weapon,playerIdentity(p)))return; // retry while it lies there
- const auto id=thrown.weapon;thrown={};
+ thrown.asked=now;
  reinterpret_cast<void(*)(uintptr_t,uintptr_t,uintptr_t,const void*)>(image()+gameRva(0x1b7d810,0x1c94670))(control,weapon,p.player,nullptr);
- const bool back=stored(p,id);
- if(back)hands::requestHaptic(weaponHand(p.body),.2f,25);
- logf("ALPHA thrown gun returned=%d after %llums state=%s",back,static_cast<unsigned long long>(now-throwTick),p.state);
+ stowReturned(p,now); // often complete already: never load it as a find
 }
 }
 bool releaseHeldWeapon(const NativePlayerSample& p,NativeObjectIdentity id,uint64_t releasedAt){
@@ -236,7 +252,7 @@ bool releaseHeldWeapon(const NativePlayerSample& p,NativeObjectIdentity id,uint6
  // WeaponControl::Drop, virtual 52: event, inventory slot and detach stay native.
  reinterpret_cast<void(*)(uintptr_t,int,bool)>(image()+gameRva(0x101cb20,0x10a7dc0))(p.weapon,slot,false);
  throwing=nullptr;
- thrown={playerIdentity(p),id,slot,GetTickCount64()};slots.own=id;throwTick=thrown.tick;
+ thrown={playerIdentity(p),id,slot,GetTickCount64()};slots.own=id;
  logf("ALPHA gun released slot=%d speed=%.2f spin=%.2f inSlot=%d; native drop and physics",slot,circlevr::length(motion.velocity)/alphaSettings().scale,circlevr::length(motion.spin),stored(p,id));
  return true;
 }
