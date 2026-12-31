@@ -3,10 +3,14 @@
 #include "scene_state.hpp"
 
 namespace thief {
-inline bool scriptedInteractionScene(const SceneSample& scene,const NativePlayerSample& player){
+// Shelf searches (camera mode) run in Script. Objects used on foot, such as a
+// crate to lift, test the same look cone while the player still walks or crawls:
+// there the hidden camera keeps an old heading, so it cannot stand for the gaze.
+inline bool scriptedInteractionScene(const SceneSample& scene,const NativePlayerSample& player,bool cameraMode){
+ const auto in=[&](const char* state){return !strcmp(player.state,state);};
  return scene.kind==NativeScene::GameplayCandidate&&!scene.document&&!scene.nativeMovieOverlay&&
   !scene.loading&&!scene.filmImage&&!strcmp(scene.name,"CameraControlStrafe")&&
-  player.rootValid&&!strcmp(player.state,".?AVScript@Player@@");
+  player.rootValid&&(in(".?AVMove@Player@@")||in(".?AVCrouch@Player@@")||(cameraMode&&in(".?AVScript@Player@@")));
 }
 
 // NdInteractControl and ConversationPiece fetch the eye and forward vector
