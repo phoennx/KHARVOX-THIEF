@@ -532,16 +532,19 @@ PickContext pickContext(const NativePlayerSample& p,bool prepareTakeoff=false){
  if(context.phase==PickPhase::None||controllerWeaponStartup(p).equipped()||manualReloadReserved(p)||manualCockingReserved(p))return {};
  return context;
 }
+// The grip rope needs the left grip in the air: the empty weapon hand then
+// plants the climbing pick. With the grip rope off, the left grip keeps it.
+unsigned pickHand(){return alphaSettings().gripRope&&!alphaFlatTestEnabled()?1:0;}
 WORD mapPickGrip(const NativePlayerSample& player,InputRoute route,const SceneSample& scene,bool groundRope,
  hands::Snapshot& sample,const MotionMappingOptions& options,NativeObjectIdentity owner,uint64_t now,PickContext& pick){
  WORD pickButton{};
  if(alphaSettings().controllers&&!cinemaGame()){
   const bool pickGameplay=(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!scene.loading&&!scene.nativeMovieOverlay&&!vrInputSuspended();
-  const auto& left=sample.hands[0];
-  const bool squeezing=left.profile==hands::Profile::Index?left.squeezeForce>=options.indexForce*.65f:left.squeeze>=options.gripPress*.65f;
+  const auto& hand=sample.hands[pickHand()];
+  const bool squeezing=hand.profile==hands::Profile::Index?hand.squeezeForce>=options.indexForce*.65f:hand.squeeze>=options.gripPress*.65f;
   if(pickGameplay&&squeezing&&!groundRope)pick=pickContext(player,true);
   std::lock_guard gripLock(pitonMutex);
-  pitonGrip.update(sample,options,owner,pickGameplay,pick,now);
+  pitonGrip.update(sample,options,owner,pickGameplay,pick,now,pickHand());
   pickButton=pitonGrip.padButton(now);
  }
  return pickButton;
@@ -734,7 +737,7 @@ void installRopeAction(){
  ropeActionQuery=new safetyhook::InlineHook(safetyhook::create_inline(reinterpret_cast<void*>(base+gameRva(0x1744470,0x1837cd0)),reinterpret_cast<void*>(queryRopeAction),safetyhook::InlineHook::StartDisabled));
  const bool enabled=*ropeActionQuery&&bool(ropeActionQuery->enable());
  ropeActionReady.store(enabled);
- logf("ALPHA climbing pick left-grip binding ready=%d",enabled&&pitonActionBlocked);
+ logf("ALPHA climbing pick %s-grip binding ready=%d",pickHand()?"weapon-hand":"left",enabled&&pitonActionBlocked);
  logf("ALPHA rope action installed=%d: owned WallRope/FreeRope up/down climbs; either VR grip selects fore/aft swing, side swing retained",enabled);
 }
 bool flatMouseForeground(){DWORD pid{};GetWindowThreadProcessId(GetForegroundWindow(),&pid);return pid==GetCurrentProcessId()&&firstPersonActive();}
@@ -1009,7 +1012,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&vr&&firstPersonActive()&&mapped.valid&&!mapped.dpadLayer;
   const auto gripRope=updateGripRope(actor,gripRopeSetting&&ropeActionReady,
    gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(actor.state)&&!groundRope&&!nativeHands&&
-   !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(actor)&&!manualCockingReserved(actor),
+   !mapped.meleeChord&&!shoulder.consumed[0]&&!manualReloadReserved(actor)&&!manualCockingReserved(actor),
    firearm,sample,physical,options,now);
   {std::lock_guard lock(ropeSwingMutex);
    ropePullInput.update(groundRope,actor.handle,actor.generation,sample,mapped);
@@ -1179,7 +1182,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  const bool gripRopeSetting=alphaSettings().gripRope&&!alphaFlatTestEnabled()&&gameplay&&firstPersonActive()&&valid&&!mapped.dpadLayer&&!scene.document;
  const auto gripRope=updateGripRope(player,gripRopeSetting&&ropeActionReady,
   gripRopeSetting&&(route==InputRoute::Gameplay||route==InputRoute::Combat)&&!attachedRope(player.state)&&!groundRope&&!nativeHands&&
-  !mapped.meleeChord&&pick.phase==PickPhase::None&&!shoulder.consumed[0]&&!manualReloadReserved(player)&&!manualCockingReserved(player),
+  !mapped.meleeChord&&!shoulder.consumed[0]&&!manualReloadReserved(player)&&!manualCockingReserved(player),
   firearm,sample,physical,options,now);
  {std::lock_guard lock(ropeSwingMutex);
   ropeSwingInput.update(ropeControls,player.state,player.handle,player.generation,sample,mapped,options,xr,now,gripRope.holdEnabled,gripRope.hold.mode,gripRope.hold.aim);
