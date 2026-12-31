@@ -109,7 +109,6 @@ inline std::string_view controllerPromptToken(std::string_view token,const Contr
  const bool onFoot=focusStickRoute(c.route);
  const bool left=knownPromptProfile(c.profiles[0]),right=knownPromptProfile(c.profiles[1]);
  // HoldGripLayout: right stick up/down are jump/crouch, the lower face focuses.
- // The stick always jumps; B only does without a gun, so never advertise it.
  if(onFoot&&right&&c.holdGrip){
   const auto face=nativePromptFace(token);
   if(face==XINPUT_GAMEPAD_A)return c.swappedSticks?"ANALOG_L_UP":"ANALOG_R_UP";
