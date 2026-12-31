@@ -266,7 +266,12 @@ int shoulderWeaponSlot(const NativePlayerSample& p,int current,bool firearm,int 
  }
  return -1;
 }
-void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& sample,bool gameplay,bool nextWeapon,bool fromShoulder,uint64_t now,bool hip){
+// Hold-grip weapons only: with no gun in hand the grip near the body can only
+// mean a holster, unless the hand is aimed at a gun lying nearby.
+bool openWeaponHand(const NativePlayerSample& player){
+ return alphaSettings().holdGripWeapons&&!controllerWeaponStartup(player).equipped()&&!weaponGrabTarget(player);
+}
+void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& sample,bool gameplay,bool nextWeapon,bool fromShoulder,uint64_t now,bool hip,bool overlap){
  std::lock_guard lock(weaponCycleMutex);
  if(!gameplay||!sample.focused||!sample.tick||now<sample.tick||now-sample.tick>100||!sample.hands[1].tracked){weaponCycle={};return;}
  if(!weaponCycle.owner.matches(player.handle,player.generation)||weaponCycle.session!=sample.session||weaponCycle.epoch!=sample.bindingsEpoch)weaponCycle={};
@@ -276,7 +281,9 @@ void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& s
   // step would. Native inventory checks still decide whether it is available.
   const int from=weaponCycle.pending&&!weaponCycle.delivery.holstering()?weaponCycle.target:slot;
   const auto loadout=controllerWeaponStartup(player);
-  const int requested=fromShoulder?(hip?0:1):-1;
+  int requested=fromShoulder?(hip?0:1):-1;
+  // Between both holsters, an empty one must not hide the gun in the other.
+  if(fromShoulder&&overlap&&shoulderWeaponSlot(player,slot,false,requested)<0)requested=1-requested;
   auto action=fromShoulder?shoulderWeaponAction(loadout):ShoulderWeaponAction::Draw;
   // Hold-grip weapons stow on grip release, so a shoulder grab always takes
   // the weapon. Its draw waits out a holster still in flight.
@@ -816,13 +823,13 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool shoulderContext=route==InputRoute::Combat&&!groundRope&&!nativeHands&&shoulderGrabContext(actor.state);
   const bool weaponGestures=shoulderContext&&nativeWeaponDrawReady&&shoulderHolsterReady;
   const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(actor,firstPersonRecenterSerial()),
-   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm);
+   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(actor));
   if(weaponGestures&&shoulder.consumed[1]){
    mapper.consumeGripInteraction();
    if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
   }
   if(weaponGestures&&(shoulder.pressed&2u))hands::requestHaptic(weaponHand(),.3f,35);
-  queueWeaponChoice(actor,sample,weaponGestures,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
+  queueWeaponChoice(actor,sample,weaponGestures,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip,shoulder.overlap);
  const auto& cockingRight=sample.hands[1];
  const bool physicalRightGrip=cockingRight.profile==hands::Profile::Index?cockingRight.squeezeForce>=options.indexForce*.65f:cockingRight.squeeze>=options.gripPress*.65f;
  grabWeapon(weaponGrabPress,actor,sample,mapper,mapped,xr,route==InputRoute::Combat&&!groundRope&&!nativeHands&&!shoulder.consumed[1],physicalGrip(sample.hands[1]),now);
@@ -1012,7 +1019,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  if(wheelActionHeld)xr.wButtons|=XINPUT_GAMEPAD_X;
  if(wheel){xr.sThumbLY=0;xr.wButtons&=~XINPUT_GAMEPAD_RIGHT_THUMB;}
  const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(player,firstPersonRecenterSerial()),
-  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm);
+  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(player));
  if(shoulder.consumed[1]){
   mapper.consumeGripInteraction();
   if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
@@ -1053,7 +1060,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   gameplay&&!scene.document&&valid&&combat&&sample.focused&&sample.tick&&now>=sample.tick&&now-sample.tick<=100,
   mapped.handsReady[1],sample.hands[0].click,sample.hands[1].click,now);
  if(grenadeControlReady()?grenadeHeld:(click.grenade&&combat))xr.wButtons|=XINPUT_GAMEPAD_RIGHT_SHOULDER;
- queueWeaponChoice(player,sample,gameplay,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip);
+ queueWeaponChoice(player,sample,gameplay,mapped.nextWeapon,(shoulder.pressed&2u)!=0,now,shoulder.hip,shoulder.overlap);
  grabWeapon(weaponGrabPress,player,sample,mapper,mapped,xr,route==InputRoute::Combat&&!groundRope&&!nativeHands&&!shoulder.consumed[1],physicalGrip(sample.hands[1]),now);
  holsterOnGripRelease(gripHolster,player,sample,route==InputRoute::Combat&&!groundRope&&!nativeHands,physicalGrip(sample.hands[0])||physicalGrip(sample.hands[1]),now);
  const bool supportAim=combat&&firearm&&twoHandAim(player,physical);
