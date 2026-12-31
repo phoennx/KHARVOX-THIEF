@@ -27,6 +27,8 @@ struct AlphaSettings {
  bool sameSideSidearm{true};
  bool holdGripWeapons{true};
  bool distanceGrab{true};
+ // A gun let go away from its holster falls or flies, then returns to it.
+ bool weaponThrow{true};
  bool fastWeaponSwitch{true};
  bool gripRope{true};
  float ropeJumpSpeed{1.5f};
@@ -66,7 +68,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  s.oneHandLaser=alphaFlag("THIEF_ONE_HAND_LASER",true);
  s.sameSideSidearm=alphaFlag("THIEF_SAME_SIDE_SIDEARM",true);
  s.holdGripWeapons=alphaFlag("THIEF_HOLD_GRIP_WEAPONS",true);
- s.distanceGrab=alphaFlag("THIEF_DISTANCE_GRAB",true);
+ s.distanceGrab=alphaFlag("THIEF_DISTANCE_GRAB",true);s.weaponThrow=alphaFlag("THIEF_WEAPON_THROW",true);
  s.fastWeaponSwitch=alphaFlag("THIEF_FAST_WEAPON_SWITCH",true);
  s.gripRope=alphaFlag("THIEF_GRIP_ROPE",true);
  s.ropeJumpSpeed=alphaNumber("THIEF_ROPE_JUMP_MIN_SPEED",1.5f,0,6);
@@ -95,7 +97,7 @@ inline const AlphaSettings& alphaSettings(){static const AlphaSettings s=[] {
  if(cinemaGame()){
   s.firstPerson=s.roomscale=s.blockMouse=s.controllers=s.independentAim=false;
   s.physicalMelee=s.snapTurn=s.directWalking=s.menuPointer=s.armIK=s.stableUpperBody=false;
-  s.virtualGunstock=s.manualReload=s.sameSideSidearm=s.holdGripWeapons=s.distanceGrab=s.fastWeaponSwitch=s.gripRope=s.forcedCoverCamera=false;
+  s.virtualGunstock=s.manualReload=s.sameSideSidearm=s.holdGripWeapons=s.distanceGrab=s.weaponThrow=s.fastWeaponSwitch=s.gripRope=s.forcedCoverCamera=false;
   s.originalGunAccuracy=s.forcedCover=s.stereoscopicCinema=true;
   s.bodyVisibility=BodyVisibility::FullBody;s.scale=1;
  }

@@ -3,9 +3,11 @@
 #include "alpha_settings.hpp"
 #include "camera_hook.hpp"
 #include "combat_control.hpp"
+#include "fast_weapon_switch.hpp"
 #include "first_person.hpp"
 #include "native_hand_action.hpp"
 #include "shoulder_grab.hpp"
+#include <safetyhook.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -13,7 +15,7 @@
 
 namespace thief {namespace {
 using circlevr::Pose;using circlevr::Quat;using circlevr::Vec3;
-std::atomic<bool> ready{};
+std::atomic<bool> ready{},throwReady{},loadReady{};
 uintptr_t image(){return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));}
 uintptr_t ptr(uintptr_t a){uintptr_t p{};readField(a,p);return p;}
 uintptr_t resolve(NativeObjectIdentity id){return resolveNativeIdentity(id,[](uintptr_t a,auto& v){return readField(a,v);});}
@@ -108,6 +110,16 @@ NativeObjectIdentity selectTarget(const NativePlayerSample& p,NativeObjectIdenti
  }
  return best;
 }
+void loadPicked(uintptr_t weapon){
+ short clip{},reserve{};
+ if(!loadReady||!weapon||!inventoryWeaponClass(image(),ptr(weapon),lostLegacy())||
+    !readField(weapon+gameRva(0x8c0,0x900),clip)||!readField(weapon+gameRva(0x8c2,0x902),reserve))return;
+ const int capacity=reinterpret_cast<int(*)(uintptr_t)>(image()+gameRva(0x144ae80,0x1517dc0))(weapon);
+ const auto loaded=loadPickedClip(capacity,clip,reserve);if(loaded.clip==clip)return;
+ *reinterpret_cast<short*>(weapon+gameRva(0x8c0,0x900))=loaded.clip;
+ *reinterpret_cast<short*>(weapon+gameRva(0x8c2,0x902))=loaded.reserve;
+ logf("ALPHA picked gun loaded clip=%d->%d reserve=%d->%d",clip,loaded.clip,reserve,loaded.reserve);
+}
 // The native pickup chose the slot. Bring that gun into the waiting hand.
 void drawTaken(const NativePlayerSample& p,Taken& taken,uint64_t now){
  if(!taken.tick)return;
@@ -117,6 +129,7 @@ void drawTaken(const NativePlayerSample& p,Taken& taken,uint64_t now){
   // A spawner fills a slot with a new gun. A duplicate gun only gives its
   // ammo: draw the one already carried.
   if(!weapon||(id!=taken.weapon&&id==taken.slots[slot]&&weaponType(weapon)!=taken.type))continue;
+  loadPicked(weapon); // also the carried gun that took a duplicate's ammo
   if(requestControllerWeaponDraw(p,slot))logf("ALPHA distance grab draw slot=%d same=%d",slot,id==taken.weapon);
   taken={};return;
  }
@@ -164,6 +177,84 @@ FlightStep fly(const NativePlayerSample& p,Flight& flight){
  writeLocal(weapon,flight.wrote);++flight.steps;
  return FlightStep::Flying;
 }
+// A gun let go away from its holster. The native drop hands it to the physics
+// (gravity, walls, floor); the native pickup puts it back in its slot.
+constexpr uint64_t thrownMs=1000;
+struct Thrown {NativeObjectIdentity owner,weapon;int slot{-1};uint64_t tick{},asked{};} thrown;
+ThrowHistory throwHistory;
+struct Slots {NativeObjectIdentity owner,weapon[2]{},own;} slots; // own: the gun thrown or returned, not a find
+safetyhook::InlineHook* detachHook{};
+thread_local const ThrowMotion* throwing{};
+void detach(uintptr_t object,float delay,const float* velocity,const float* spin,bool a,bool b){
+ alignas(16) float v[4]{},w[4]{};
+ if(throwing){memcpy(v,&throwing->velocity,12);memcpy(w,&throwing->spin,12);velocity=v;spin=w;}
+ detachHook->call<void>(object,delay,velocity,spin,a,b);
+}
+bool throwHand(const NativePlayerSample& p,Pose& hand){
+ return lostLegacy()?lostLegacyHand(p,weaponHand(p.body),true,hand):firstPersonHand(weaponHand(p.body),true,hand);
+}
+bool stored(const NativePlayerSample& p,NativeObjectIdentity id){return id==slotWeapon(p,0)||id==slotWeapon(p,1);}
+void loadNewSlots(const NativePlayerSample& p){
+ const bool known=slots.owner==playerIdentity(p);
+ if(!known)slots={playerIdentity(p)};
+ for(int slot=0;slot<2;++slot){
+  const auto id=slotWeapon(p,slot);if(id==slots.weapon[slot])continue;
+  slots.weapon[slot]=id;
+  if(known&&id.valid()&&id!=slots.own)loadPicked(resolve(id));
+ }
+}
+// The native pickup, complete at once or an update later, fills the slot with a new
+// gun object, same ammo, and puts it in the empty hand.
+void stowReturned(const NativePlayerSample& p,uint64_t now){
+ constexpr uint64_t settleMs=500,refusedMs=1500;
+ const auto waited=now-thrown.asked;
+ const auto id=slotWeapon(p,thrown.slot);const bool back=resolve(id)!=0;
+ if(back)slots.own=id;
+ const auto loadout=controllerWeaponStartup(p);
+ const bool inHand=back&&loadout.equipped()&&loadout.weapon==id;
+ const bool stowed=inHand&&dispatchFastHolster(p,id);
+ if(!stowed&&waited<(back&&!inHand?settleMs:refusedMs))return;
+ if(!back&&resolve(thrown.weapon)){thrown.asked=0;return;} // refused: ask again
+ if(stowed)hands::requestHaptic(weaponHand(p.body),.2f,25);
+ logf("ALPHA thrown gun returned=%d after %llums pickup=%llums inHand=%d stowed=%d",back,static_cast<unsigned long long>(now-thrown.tick),static_cast<unsigned long long>(waited),inHand,stowed);
+ thrown={};
+}
+void returnThrown(const NativePlayerSample& p,NativeObjectIdentity flying,uint64_t now){
+ if(!thrown.weapon.valid())return;
+ const bool same=thrown.owner==playerIdentity(p);
+ if(same&&thrown.asked){stowReturned(p,now);return;}
+ const auto weapon=resolve(thrown.weapon);
+ // Caught again, gone with its level, or its slot taken by another gun.
+ if(!same||!weapon||stored(p,thrown.weapon)||resolve(slotWeapon(p,thrown.slot))){
+  logf("ALPHA thrown gun not returned present=%d stored=%d",weapon!=0,stored(p,thrown.weapon));thrown={};return;
+ }
+ if(now-thrown.tick<thrownMs||thrown.weapon==flying||!shoulderGrabContext(p.state)||nativeHandAction(p))return;
+ const auto control=weaponInteract(weapon);
+ if(!control||!available(control,weapon,playerIdentity(p)))return; // retry while it lies there
+ thrown.asked=now;
+ reinterpret_cast<void(*)(uintptr_t,uintptr_t,uintptr_t,const void*)>(image()+gameRva(0x1b7d810,0x1c94670))(control,weapon,p.player,nullptr);
+ stowReturned(p,now); // often complete already: never load it as a find
+}
+}
+bool releaseHeldWeapon(const NativePlayerSample& p,NativeObjectIdentity id,uint64_t releasedAt){
+ Locator held;Pose hand;const auto weapon=resolve(id);
+ const int slot=id==slotWeapon(p,0)?0:id==slotWeapon(p,1)?1:-1;
+ const bool posed=throwReady&&slot>=0&&weapon&&readLocator(weapon,held)&&throwHand(p,hand);
+ if(!dispatchFastHolster(p,id))return false;
+ Locator stowed;
+ if(!posed||resolve(id)!=weapon||slotWeapon(p,slot)!=id||!readLocator(weapon,stowed))return true;
+ // The put-away moved the gun to its holster: drop it from the hand instead.
+ const auto from=worldPose(held);const auto back=circlevr::conjugate(stowed.parent.orientation);
+ writeLocal(weapon,{circlevr::normalize(back*from.orientation),circlevr::rotate(back,from.position-stowed.parent.position)});
+ auto motion=throwHistory.release(releasedAt,alphaSettings().scale);
+ motion.velocity=motion.velocity+circlevr::cross(motion.spin,from.position-hand.position);
+ throwing=&motion;
+ // WeaponControl::Drop, virtual 52: event, inventory slot and detach stay native.
+ reinterpret_cast<void(*)(uintptr_t,int,bool)>(image()+gameRva(0x101cb20,0x10a7dc0))(p.weapon,slot,false);
+ throwing=nullptr;
+ thrown={playerIdentity(p),id,slot,GetTickCount64()};slots.own=id;
+ logf("ALPHA gun released slot=%d speed=%.2f spin=%.2f inSlot=%d; native drop and physics",slot,circlevr::length(motion.velocity)/alphaSettings().scale,circlevr::length(motion.spin),stored(p,id));
+ return true;
 }
 bool weaponGrabTarget(const NativePlayerSample& p){
  std::lock_guard lock(mutex);const auto now=GetTickCount64();
@@ -184,6 +275,9 @@ void processWeaponGrab(const NativePlayerSample& p){
  static thread_local bool delivering{};if(delivering)return; // native pickup can update the controller again
  const auto now=GetTickCount64();
  static Taken taken;static Flight flight;
+ if(Pose hand;throwReady&&throwHand(p,hand))throwHistory.add(hand,now);
+ delivering=true;returnThrown(p,flight.weapon,now);delivering=false;
+ loadNewSlots(p);
  drawTaken(p,taken,now);
  Request press;NativeObjectIdentity previous;
  {std::lock_guard lock(mutex);press=request;request={};previous=target.weapon;}
@@ -228,5 +322,19 @@ void installWeaponGrab(){
   readMemory(image()+gameRva(0x1db4110,0x1edbf30),c,sizeof(c))&&!memcmp(c,query,sizeof(c))&&
   readMemory(image()+gameRva(0x1bd8690,0x1cf1430),d,sizeof(d))&&!memcmp(d,motion,sizeof(d));
  logf("ALPHA distance grab installed=%d; native weapon query and pickup",bool(ready));
+ if(!ready)return;
+ constexpr unsigned char capacity[]{0x40,0x53,0x55,0x56,0x57,0x41,0x55,0x48,0x81,0xec,0x50,0x04,0x00,0x00};
+ constexpr unsigned char drop[]{0x40,0x55,0x53,0x41,0x56,0x41,0x57,0x48,0x8d,0xac,0x24,0x68,0xfc,0xff,0xff,0x48,0x81,0xec,0x98,0x04,0x00,0x00};
+ // xmm1 delay, velocity, spin, then store them and start the physics at once.
+ constexpr unsigned char detachEntry[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57,0x48,0x81,0xec};
+ const auto same=[](uintptr_t rva,const unsigned char* bytes,size_t size){unsigned char now[32]{};return size<=sizeof(now)&&readMemory(image()+rva,now,size)&&!memcmp(now,bytes,size);};
+ loadReady=same(gameRva(0x144ae80,0x1517dc0),capacity,sizeof(capacity));
+ const auto detachAt=gameRva(0x1dabe50,0x1ed3630);
+ if(s.weaponThrow&&same(gameRva(0x101cb20,0x10a7dc0),drop,sizeof(drop))&&same(detachAt,detachEntry,sizeof(detachEntry))&&
+    ptr(image()+gameRva(0x28fa708,0x2a47f90)+0x1a0)==image()+gameRva(0x101cb20,0x10a7dc0)){
+  detachHook=new safetyhook::InlineHook(safetyhook::create_inline(reinterpret_cast<void*>(image()+detachAt),reinterpret_cast<void*>(detach),safetyhook::InlineHook::StartDisabled));
+  throwReady=*detachHook&&bool(detachHook->enable());
+ }
+ logf("ALPHA picked guns loaded=%d; released guns thrown=%d",bool(loadReady),bool(throwReady));
 }
 }

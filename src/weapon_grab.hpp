@@ -13,5 +13,9 @@ LaserSightRay weaponGrabMarker();
 void requestWeaponGrab(const NativePlayerSample&,const hands::Snapshot&);
 // Simulation thread, from the owned weapon controller's native update.
 void processWeaponGrab(const NativePlayerSample&);
+// Stow the held gun, then let it fall or fly from the hand with the motion the
+// hand had at that time. It returns to its holster a second later. False when
+// the native holster was refused; a gun that cannot be thrown is only stowed.
+bool releaseHeldWeapon(const NativePlayerSample&,NativeObjectIdentity weapon,uint64_t releasedAt);
 void installWeaponGrab();
 }
