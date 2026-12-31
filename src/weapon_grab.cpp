@@ -179,7 +179,7 @@ FlightStep fly(const NativePlayerSample& p,Flight& flight){
 }
 // A gun let go away from its holster. The native drop hands it to the physics
 // (gravity, walls, floor); the native pickup puts it back in its slot.
-constexpr uint64_t thrownMs=1000;
+constexpr uint64_t thrownMs=3000;
 struct Thrown {NativeObjectIdentity owner,weapon;uint64_t tick{},asked{};} thrown[2]; // one per slot
 ThrowHistory throwHistory;
 struct Slots {NativeObjectIdentity owner,weapon[2]{},own[2]{};} slots; // own: the gun thrown or returned, not a find
