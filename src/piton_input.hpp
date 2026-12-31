@@ -40,20 +40,22 @@ class PitonGrip {
  int lastPlanted{};
  float releaseThreshold{};
  bool armed{},reserved{},request{},airborneOrClimbing{};
+ unsigned side{};
  void observePlacement(int planted){
   if(planted>lastPlanted)request=false;
   lastPlanted=planted;
  }
 public:
- // Consume the left grip before shoulder pickup and ordinary grip mapping.
+ // Consume the pick grip (left, or the weapon hand with the grip rope) before
+ // shoulder pickup and ordinary grip mapping.
  // Arming depends only on grip release, even when a stick is already tilted.
  void update(hands::Snapshot& s,const MotionMappingOptions& o,NativeObjectIdentity actor,
-             bool gameplay,PickContext context,uint64_t now){
-  auto& hand=s.hands[0];
+             bool gameplay,PickContext context,uint64_t now,unsigned pickHand=0){
+  auto& hand=s.hands[pickHand];
   const bool index=hand.profile==hands::Profile::Index;
   const float squeeze=index?hand.squeezeForce:hand.squeeze,threshold=index?o.indexForce:o.gripPress;
-  if(owner!=actor||session!=s.session||epoch!=s.bindingsEpoch){
-   *this={};owner=actor;session=s.session;epoch=s.bindingsEpoch;
+  if(owner!=actor||session!=s.session||epoch!=s.bindingsEpoch||side!=pickHand){
+   *this={};side=pickHand;owner=actor;session=s.session;epoch=s.bindingsEpoch;
   }
   if(!gameplay||!actor.valid()||!s.focused||!hand.tracked||!s.tick||now<s.tick||now-s.tick>100||!std::isfinite(squeeze)){
    sampleTick=0;armed=reserved=request=airborneOrClimbing=false;return;
@@ -84,9 +86,9 @@ public:
  }
  bool requestsPlacement(const hands::Snapshot& s,NativeObjectIdentity actor,uint64_t now,PickContext context){
   if(!pending(now)||(takeoffAt&&now-takeoffAt>250)||owner!=actor||session!=s.session||epoch!=s.bindingsEpoch||
-     context.phase!=PickPhase::Traversal||!s.focused||!s.hands[0].tracked||!s.tick||now<s.tick||now-s.tick>100)return false;
-  const auto& left=s.hands[0];
-  const float squeeze=left.profile==hands::Profile::Index?left.squeezeForce:left.squeeze;
+     context.phase!=PickPhase::Traversal||!s.focused||!s.hands[side].tracked||!s.tick||now<s.tick||now-s.tick>100)return false;
+  const auto& hand=s.hands[side];
+  const float squeeze=hand.profile==hands::Profile::Index?hand.squeezeForce:hand.squeeze;
   if(!std::isfinite(squeeze)||squeeze<releaseThreshold)return false;
   observePlacement(context.planted);
   if(request){reserved=true;airborneOrClimbing=true;takeoffAt=0;}

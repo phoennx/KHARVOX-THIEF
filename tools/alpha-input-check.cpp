@@ -535,6 +535,26 @@ int main(int argc,char** argv){try{
    active=traversal;mapped=step(true,1,InputRoute::Gameplay);
    require(!(mapped.pad.wButtons&XINPUT_GAMEPAD_X),"recovering the pick cannot replay the held button");
   }
+  // Grip rope: the empty weapon hand plants the pick, the left grip stays free
+  // for the rope in the air even though the player owns a pick.
+  for(auto profile:{hands::Profile::Touch,hands::Profile::Index}){
+   auto s=neutral(profile);MotionMappingOptions options;options.triggerThrowsRope=false;PitonGrip pick;GripRopeThrow rope;
+   const auto actor=playerIdentity(p);uint64_t now=100;const PickContext traversal{PickPhase::Traversal,0};
+   bool thrown{};hands::Snapshot controls;
+   auto step=[&](float left,float right,PickContext context){
+    s.tick=now+=16;
+    s.hands[0].squeeze=s.hands[0].squeezeForce=left;s.hands[1].squeeze=s.hands[1].squeezeForce=right;
+    controls=s;pick.update(controls,options,actor,true,context,now,1);
+    thrown=rope.update(true,actor,controls,options,false,false,now);
+    return pick.padButton(now);
+   };
+   step(0,0,traversal);
+   require(!step(1,0,traversal)&&thrown,"left grip throws the rope in the air with a pick owned");
+   require(step(1,1,traversal)==XINPUT_GAMEPAD_X&&thrown&&!controls.hands[1].squeeze&&!controls.hands[1].squeezeForce,"right grip plants the pick and keeps the rope grip");
+   require(pick.requestsPlacement(s,actor,now,traversal),"native traversal receives the right grip");
+   require(!step(1,0,traversal)&&!pick.pending(now),"releasing the right grip ends the pick");
+   step(0,0,{});require(!step(0,1,{})&&controls.hands[1].squeeze==1,"a gun in hand or no pick leaves the right grip alone");
+  }
   puts("Piton: jump + left grip, held native pad X through wall approach, placement, release and shoulder reload handoff passed (Touch/Plus/Pro and Index).");return 0;
  }
  if(argc==2&&!strcmp(argv[1],"--fire-handoff")){
