@@ -52,7 +52,7 @@ class ThrowHistory {
  Sample samples[16]{};unsigned next{};
 public:
  static constexpr uint64_t windowMs=70;
- static constexpr float maxMetresPerSecond=12.f,maxRadiansPerSecond=20.f;
+ static constexpr float maxMetresPerSecond=25.f,maxRadiansPerSecond=30.f;
  void add(const circlevr::Pose& hand,uint64_t tick){
   const auto last=samples[(next+15)%16].tick;
   if(tick<last||tick-last>100)*this={};

@@ -47,7 +47,7 @@ int main(){try{
  check(std::abs(history.release(1100,1).velocity.z-5)<.05f,"slowing down after the release does not count");
  check(circlevr::length(history.release(2000,1).velocity)==0,"no recent motion: the gun just falls");
  ThrowHistory jump;jump.add({{},{0,0,0}},1000);jump.add({{},{0,0,90}},1020);
- check(circlevr::length(jump.release(1020,1).velocity)<12.01f,"throw speed is bounded");
+ check(circlevr::length(jump.release(1020,1).velocity)<ThrowHistory::maxMetresPerSecond+.01f,"throw speed is bounded");
  auto clip=loadPickedClip(30,4,100);check(clip.clip==30&&clip.reserve==74,"the reserve fills a picked gun");
  clip=loadPickedClip(30,4,10);check(clip.clip==30&&clip.reserve==0,"a picked gun is always loaded");
  clip=loadPickedClip(30,30,10);check(clip.clip==30&&clip.reserve==10,"a full gun is left alone");
