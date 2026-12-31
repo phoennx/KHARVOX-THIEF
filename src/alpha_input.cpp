@@ -348,6 +348,9 @@ void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& s
   const int from=weaponCycle.pending&&!weaponCycle.delivery.holstering()?weaponCycle.target:slot;
   const auto loadout=controllerWeaponStartup(player);
   int requested=fromShoulder?(hip?0:1):-1;
+  if(fromShoulder&&!loadout.equipped()&&shoulderWeaponSlot(player,slot,false,requested)<0&&recallThrownWeapon(requested)){
+   logf("ALPHA thrown gun recalled slot=%d",requested);return;
+  }
   // Between both holsters, an empty one must not hide the gun in the other.
   if(fromShoulder&&overlap&&shoulderWeaponSlot(player,slot,false,requested)<0)requested=1-requested;
   auto action=fromShoulder?shoulderWeaponAction(loadout):ShoulderWeaponAction::Draw;

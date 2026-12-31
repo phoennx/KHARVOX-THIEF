@@ -77,6 +77,16 @@ public:
   return {limit(m.velocity,maxMetresPerSecond*scale),limit(m.spin,maxRadiansPerSecond)};
  }
 };
+// A thrown gun comes back by itself after a while, or at once when the player
+// reaches for it at its empty holster. A reach stays valid for a moment, in case
+// the game refuses the pickup at first; one made before the throw never counts.
+constexpr uint64_t thrownMs=3000,recallMs=1500;
+inline bool thrownRecalled(uint64_t now,uint64_t thrownAt,uint64_t reachedAt){
+ return reachedAt&&reachedAt>=thrownAt&&now>=reachedAt&&now-reachedAt<=recallMs;
+}
+inline bool thrownDue(uint64_t now,uint64_t thrownAt,uint64_t reachedAt){
+ return now-thrownAt>=thrownMs||thrownRecalled(now,thrownAt,reachedAt);
+}
 // A picked gun comes loaded. Its own reserve fills the clip first; whatever is
 // missing is free, so a gun found with a few rounds is still ready to fire.
 struct LoadedClip {short clip{},reserve{};};

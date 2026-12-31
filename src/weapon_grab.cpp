@@ -179,9 +179,11 @@ FlightStep fly(const NativePlayerSample& p,Flight& flight){
 }
 // A gun let go away from its holster. The native drop hands it to the physics
 // (gravity, walls, floor); the native pickup puts it back in its slot.
-constexpr uint64_t thrownMs=3000;
 struct Thrown {NativeObjectIdentity owner,weapon;uint64_t tick{},asked{};} thrown[2]; // one per slot
 ThrowHistory throwHistory;
+// Shared with the input thread: which slots wait for their gun, and when the
+// player last reached for each.
+std::atomic<bool> away[2]{};std::atomic<uint64_t> reachedAt[2]{};
 struct Slots {NativeObjectIdentity owner,weapon[2]{},own[2]{};} slots; // own: the gun thrown or returned, not a find
 safetyhook::InlineHook *detachHook{},*selectHook{};
 thread_local bool returning{};
@@ -226,10 +228,14 @@ void returnThrown(const NativePlayerSample& p,int slot,NativeObjectIdentity flyi
   else if(same&&gun.asked&&weapon){gun.asked=0;return;} // refused: ask again
   if(back)hands::requestHaptic(weaponHand(p.body),.2f,25);
   const auto loadout=controllerWeaponStartup(p);
-  logf("ALPHA thrown gun returned=%d slot=%d after %llums inHand=%d otherHeld=%d",back,slot,static_cast<unsigned long long>(now-gun.tick),loadout.equipped()&&loadout.weapon==id,loadout.equipped()&&loadout.weapon!=id);
-  gun={};return;
+  const bool recalled=back&&thrownRecalled(now,gun.tick,reachedAt[slot]);
+  logf("ALPHA thrown gun returned=%d slot=%d after %llums inHand=%d otherHeld=%d recalled=%d",back,slot,static_cast<unsigned long long>(now-gun.tick),loadout.equipped()&&loadout.weapon==id,loadout.equipped()&&loadout.weapon!=id,recalled);
+  gun={};away[slot]=false;reachedAt[slot]=0;
+  // The hand waits at the holster. If it opened meanwhile, the gun is stowed again.
+  if(recalled&&!loadout.equipped())requestControllerWeaponDraw(p,slot);
+  return;
  }
- if(now-gun.tick<thrownMs||gun.weapon==flying||!shoulderGrabContext(p.state)||nativeHandAction(p))return;
+ if(!thrownDue(now,gun.tick,reachedAt[slot])||gun.weapon==flying||!shoulderGrabContext(p.state)||nativeHandAction(p))return;
  const auto control=weaponInteract(weapon);
  if(!control||!available(control,weapon,playerIdentity(p)))return; // retry while it lies there
  gun.asked=now;returning=true;
@@ -255,8 +261,13 @@ bool releaseHeldWeapon(const NativePlayerSample& p,NativeObjectIdentity id,uint6
  reinterpret_cast<void(*)(uintptr_t,int,bool)>(image()+gameRva(0x101cb20,0x10a7dc0))(p.weapon,slot,false);
  throwing=nullptr;
  thrown[slot]={playerIdentity(p),id,GetTickCount64()};slots.own[slot]=id;
+ reachedAt[slot]=0;away[slot]=true;
  logf("ALPHA gun released slot=%d speed=%.2f spin=%.2f inSlot=%d; native drop and physics",slot,circlevr::length(motion.velocity)/alphaSettings().scale,circlevr::length(motion.spin),stored(p,id));
  return true;
+}
+bool recallThrownWeapon(int slot){
+ if(slot<0||slot>1||!away[slot])return false;
+ reachedAt[slot]=GetTickCount64();return true;
 }
 bool weaponGrabTarget(const NativePlayerSample& p){
  std::lock_guard lock(mutex);const auto now=GetTickCount64();
