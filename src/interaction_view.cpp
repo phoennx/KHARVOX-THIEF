@@ -52,7 +52,7 @@ void queryPose(safetyhook::Context& c,bool grapple,bool nativeAim=false,uintptr_
 void actionPose(safetyhook::Context& c){queryPose(c,false);}
 bool scriptedView(uintptr_t owner,circlevr::Pose& pose){
  uint8_t cameraMode{};
- if(alphaFlatTestEnabled()||cinemaGame()||!readField(image()+gameRva(0x2f00459,0x3ecf1b9),cameraMode)||!cameraMode)return false;
+ if(alphaFlatTestEnabled()||cinemaGame()||!readField(image()+gameRva(0x2f00459,0x3ecf1b9),cameraMode))return false;
  uintptr_t clock{};uint64_t frame{};
  if(!readField(image()+gameRva(0x3e362a8,0x3fe1088),clock)||!clock||!readField(clock+0x48,frame))return false;
  // All items in a native update compete using one sampled head pose.
@@ -64,7 +64,7 @@ bool scriptedView(uintptr_t owner,circlevr::Pose& pose){
   if(scene.kind==NativeScene::GameplayCandidate){
    const auto player=observeNativePlayer(scene.manager);
    uint32_t screen=~0u;
-   if(player.player&&scriptedInteractionScene(scene,player)&&readField(player.player+gameRva(0x3db0,0x4010),screen)&&screen==0&&
+   if(player.player&&scriptedInteractionScene(scene,player,cameraMode)&&readField(player.player+gameRva(0x3db0,0x4010),screen)&&screen==0&&
       (lostLegacy()?lostLegacyView(player,cached.pose):firstPersonView(player,cached.pose)))cached.actor=player.player;
   }
  }

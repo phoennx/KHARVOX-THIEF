@@ -146,10 +146,24 @@ int main(int argc,char** argv){
    using namespace circlevr;using namespace thief;
    SceneSample scene;scene.kind=NativeScene::GameplayCandidate;strcpy_s(scene.name,"CameraControlStrafe");
    NativePlayerSample p;p.rootValid=true;strcpy_s(p.state,".?AVScript@Player@@");
-   require(scriptedInteractionScene(scene,p),"cabinet selection");
-   scene.document=true;require(!scriptedInteractionScene(scene,p),"item already being read");scene.document=false;
-   scene.kind=NativeScene::Paused;require(!scriptedInteractionScene(scene,p),"pause");scene.kind=NativeScene::GameplayCandidate;
-   strcpy_s(p.state,".?AVInvestigate@Player@@");require(!scriptedInteractionScene(scene,p),"inspection");
+   require(scriptedInteractionScene(scene,p,true),"cabinet selection");
+   require(!scriptedInteractionScene(scene,p,false),"scripted action outside a search");
+   scene.document=true;require(!scriptedInteractionScene(scene,p,true),"item already being read");scene.document=false;
+   scene.kind=NativeScene::Paused;require(!scriptedInteractionScene(scene,p,true),"pause");scene.kind=NativeScene::GameplayCandidate;
+   strcpy_s(p.state,".?AVInvestigate@Player@@");require(!scriptedInteractionScene(scene,p,true),"inspection");
+   for(const char* state:{".?AVMove@Player@@",".?AVCrouch@Player@@"}){
+    strcpy_s(p.state,state);require(scriptedInteractionScene(scene,p,false),"object used on foot");
+   }
+   {
+    // Crate over a crawl space, 80 degree look cone: the hidden camera sits
+    // beside the handle with an old heading while the player looks at it.
+    const Vec3 handle{-148.20f,72.80f,151.90f},eye{-147.65f,73.04f,151.45f};
+    const auto angle=[&](const float* o,const float* d){return std::acos(dot(normalize(handle-Vec3{o[0],o[1],o[2]}),normalize(Vec3{d[0],d[1],d[2]})))*57.29578f;};
+    float origin[4]{-148.12f,72.89f,151.97f,1},forward[4]{.92f,.11f,-.37f,0};
+    require(angle(origin,forward)>80,"captured hidden camera rejects the crate");
+    const Pose head{Quat::fromAxisAngle({0,1,0},std::atan2(handle.x-eye.x,handle.z-eye.z)),eye};
+    require(scriptedInteractionRay(origin,forward,head)&&angle(origin,forward)<80,"gaze accepts the crate");
+   }
    // R229 capture. The authored camera favours the coin even while the user
    // looks at the cross. Repeat with two distinct head pitches and headings.
    const Vec3 eye{-61.365f,5.939f,22.438f},crossTarget{-60.89717f,5.59328f,21.49385f},coin{-60.66750f,5.46770f,21.94280f};
