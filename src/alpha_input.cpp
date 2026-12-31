@@ -267,9 +267,9 @@ int shoulderWeaponSlot(const NativePlayerSample& p,int current,bool firearm,int 
  return -1;
 }
 // Hold-grip weapons only: with no gun in hand the grip near the body can only
-// mean a holster, unless the hand is aimed at a gun lying nearby.
+// mean a holster, or a gun lying nearby that the hand points at.
 bool openWeaponHand(const NativePlayerSample& player){
- return alphaSettings().holdGripWeapons&&!controllerWeaponStartup(player).equipped()&&!weaponGrabTarget(player);
+ return alphaSettings().holdGripWeapons&&!controllerWeaponStartup(player).equipped();
 }
 void queueWeaponChoice(const NativePlayerSample& player,const hands::Snapshot& sample,bool gameplay,bool nextWeapon,bool fromShoulder,uint64_t now,bool hip,bool overlap){
  std::lock_guard lock(weaponCycleMutex);
@@ -823,7 +823,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
   const bool shoulderContext=route==InputRoute::Combat&&!groundRope&&!nativeHands&&shoulderGrabContext(actor.state);
   const bool weaponGestures=shoulderContext&&nativeWeaponDrawReady&&shoulderHolsterReady;
   const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(actor,firstPersonRecenterSerial()),
-   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(actor));
+   shoulderContext&&(firearm||weaponGestures),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(actor),weaponGrabTarget(actor));
   if(weaponGestures&&shoulder.consumed[1]){
    mapper.consumeGripInteraction();
    if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;
@@ -1019,7 +1019,7 @@ DWORD WINAPI getState(DWORD index,XINPUT_STATE* state){
  if(wheelActionHeld)xr.wButtons|=XINPUT_GAMEPAD_X;
  if(wheel){xr.sThumbLY=0;xr.wButtons&=~XINPUT_GAMEPAD_RIGHT_THUMB;}
  const auto shoulder=shoulders.update(sample,mapped,playerInputIdentity(player,firstPersonRecenterSerial()),
-  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(player));
+  gameplay&&firstPersonActive()&&!nativeHands&&!groundRope&&shoulderGrabContext(player.state),now,alphaSettings().manualReload,swapHands,true,alphaSettings().sameSideSidearm,openWeaponHand(player),weaponGrabTarget(player));
  if(shoulder.consumed[1]){
   mapper.consumeGripInteraction();
   if(!mapped.contextInteract)xr.wButtons&=~XINPUT_GAMEPAD_Y;

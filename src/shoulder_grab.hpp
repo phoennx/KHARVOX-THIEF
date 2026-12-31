@@ -89,7 +89,7 @@ public:
  static constexpr uint64_t earlyGripMs=400;
  // overlap: the hand is in both holsters, so either gun is a fair answer.
  struct Result {unsigned pressed{};std::array<bool,2> consumed{};bool hip{},overlap{};};
- Result update(const hands::Snapshot& s,const MappedMotion& mapped,NativeInputIdentity identity,bool eligible,uint64_t now,bool manualLeft=false,bool leftHanded=false,bool splitHolsters=false,bool sameSideHip=false,bool openHand=false){
+ Result update(const hands::Snapshot& s,const MappedMotion& mapped,NativeInputIdentity identity,bool eligible,uint64_t now,bool manualLeft=false,bool leftHanded=false,bool splitHolsters=false,bool sameSideHip=false,bool openHand=false,bool aimedAtGun=false){
   if(owner!=identity||session!=s.session||epoch!=s.bindingsEpoch){
    *this={};owner=identity;session=s.session;epoch=s.bindingsEpoch;
   }
@@ -105,8 +105,10 @@ public:
     ready[h]=false;
     // Firing wins. Both-grip strikes win except at the explicit manual-ammo
     // shoulder. A rejected grip needs release; a held grip cannot trigger a swap.
-    const bool open=h==1&&openHand;
-    const auto reach=open?openHandHolster(s.head,s.hands[h].grip.position,leftHanded,splitHolsters,sameSideHip):HolsterReach{};
+    const auto reach=h==1&&openHand?openHandHolster(s.head,s.hands[h].grip.position,leftHanded,splitHolsters,sameSideHip):HolsterReach{};
+    // A hand that also points at a loose gun means the holster only when well
+    // inside it; at its edge the original volumes decide.
+    const bool open=h==1&&openHand&&(!aimedAtGun||reach.deep);
     const bool shoulder=open?reach.shoulder&&!reach.preferHip:nearTrackingShoulder(s.head,s.hands[h].grip.position,leftHanded?1-h:h,manualLeft,leftHanded);
     // A same-side hip touches the shoulder zone; the long gun keeps the overlap.
     const bool hip=open?reach.preferHip:h==1&&splitHolsters&&!(sameSideHip&&shoulder)&&nearWeaponSideHolster(s.head,s.hands[h].grip.position,leftHanded,sameSideHip);
