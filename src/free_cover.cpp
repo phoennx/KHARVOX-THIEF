@@ -112,7 +112,10 @@ void tunnelGroundState(safetyhook::Context& c){
  // must retain the native hit-height filter. Pretending Move is Crouch there
  // made a landing/ledge hit force crouch before the traversal could complete.
  if(uint32_t(c.rax)==uint32_t(c.rdx))return;
- NativePlayerSample p;if(probeGroundOwner(c.rsi,p))c.rax=uint32_t(c.rdx);
+ NativePlayerSample p;FreeCrouchClearance clearance;
+ if(!probeGroundOwner(c.rsi,p)||!crouchEnvironment(c.rsi,p,clearance))return;
+ {std::lock_guard lock(mutex);if(!headroom.sweeps(playerIdentity(p),clearance))return;}
+ c.rax=uint32_t(c.rdx);
 }
 void updateTunnelProbe(uintptr_t controller){
  tunnelProbe->call<void>(controller);

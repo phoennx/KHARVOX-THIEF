@@ -70,9 +70,20 @@ struct FreeCrouchClearance {
 };
 struct CrouchHeadroom {
  NativeObjectIdentity owner;bool blocked{},nativePassage{};
+ // Placed by a film or a load, with no clear sweep since: the actor may
+ // already stand under a ceiling it never walked into.
+ bool placed{};
+ // The game never sweeps for a ceiling, nor enters Crouch, from an ordinary
+ // Move profile. Shrinking a walking actor there lets it slip under rocks
+ // that stop the standing collision, and out of the level.
+ bool sweeps(NativeObjectIdentity who,const FreeCrouchClearance& probe)const{
+  return owner!=who||placed||blocked||probe.forced||probe.profileCrouchEnabled;
+ }
  bool update(NativeObjectIdentity who,std::string_view state,bool valid,const FreeCrouchClearance& probe){
   const bool ground=freeCoverGroundState(state);
   if(owner!=who||!ground||!who.valid())nativePassage=false;
+  if(owner!=who||crouchCinemaHandoff(state))placed=true;
+  else if(!ground)placed=false;
   if(owner!=who||(!ground&&!crouchCinemaHandoff(state))){owner=who;blocked=false;}
   // Script/Entry clear the native probe while a cinematic runs. Retain only
   // the environmental constraint, not input, and never apply it to the film.
@@ -85,8 +96,8 @@ struct CrouchHeadroom {
    if(!probe.forced||probe.profileCrouchEnabled)nativePassage=false;
    else if(probe.probeComplete&&probe.probeBlocked&&probe.collisionLow())nativePassage=true;
    else if(probe.probeComplete&&!probe.low())nativePassage=false;
-   if(probe.forced||probe.low())blocked=true;
-   else if(probe.probeComplete)blocked=false;
+   if(probe.forced||probe.low()){if(state==".?AVCrouch@Player@@"||sweeps(who,probe))blocked=true;}
+   else if(probe.probeComplete)blocked=placed=false;
   }
   // An outstanding probe is not evidence that a previously blocked ceiling
   // disappeared. A completed clear probe, another traversal or a new actor
