@@ -10,7 +10,7 @@ namespace thief {
 // and squeeze the grip. World units are metres times the world scale; native
 // poses face +Z.
 struct WeaponGrabView {circlevr::Pose eye,hand;float scale{1};};
-constexpr float weaponGrabReachMetres=4.f,weaponGrabTouchMetres=.35f;
+constexpr float weaponGrabReachMetres=2.f,weaponGrabTouchMetres=.35f;
 // Lower is better, negative is out of reach. The controller's direction decides;
 // a weapon the hand only covers, as seen from the eyes, counts when none is pointed at.
 inline float weaponGrabScore(const WeaponGrabView& v,circlevr::Vec3 weapon,bool current){
